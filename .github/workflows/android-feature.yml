@@ -63,6 +63,9 @@ jobs:
           distribution: temurin
           java-version: "17"
       - uses: gradle/actions/setup-gradle@v4
+      - name: Prepare the checksum-verified test SDK
+        run: bash scripts/prepare_robolectric_sdk.sh
+
       - name: Check all JVM regressions, playback events and device protocol (no emulator)
         run: sh ./gradlew testDebugUnitTest --no-daemon
 
@@ -117,6 +120,9 @@ jobs:
           MULTIUSER_SESSION_BASE_URL=https://alexa.synthora.in
           MULTIUSER_BASE_URL=https://alexa.synthora.in
           EOF
+
+      - name: Prepare the checksum-verified test SDK
+        run: bash scripts/prepare_robolectric_sdk.sh
 
       - name: Check account login is enabled
         run: |
