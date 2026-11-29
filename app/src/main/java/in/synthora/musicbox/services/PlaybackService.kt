@@ -99,6 +99,7 @@ class PlaybackService : MediaLibraryService() {
             val service = activeService.get() ?: return
             service.malformedAudioRetried.clear()
             service.recoveryAttempts.clear()
+            service.retriedMissingAudio = false
             service.streamRetry.reset()
         }
         private var activeService = java.lang.ref.WeakReference<PlaybackService>(null)
@@ -383,6 +384,7 @@ class PlaybackService : MediaLibraryService() {
     }
     private val malformedAudioRetried = mutableSetOf<String>()
     private val recoveryAttempts = mutableMapOf<String, Int>()
+    private var retriedMissingAudio = false
     private val progressHandler = Handler(Looper.getMainLooper())
     private val progressRunnable = object : Runnable {
         override fun run() {
@@ -864,6 +866,11 @@ class PlaybackService : MediaLibraryService() {
                 if (resumeCommands.current(request) && PhonePlaybackOwnership.token == expectedClaim &&
                     player.currentMediaItem?.mediaId == id) {
                     resumeCommands.pause()
+                    if (fromCall) {
+                        // A failed lease request used to consume the only scheduled call-end check.
+                        if (ownershipServerUnavailable(e) && callGuard.retryResumeRequest()) return@launch
+                        callGuard.explicitPause()
+                    }
                     player.pause()
                     showSessionResumeFailure(
                         if (e is kotlinx.coroutines.TimeoutCancellationException) "The server did not respond. Tap Play to retry."
@@ -1014,8 +1021,18 @@ class PlaybackService : MediaLibraryService() {
         }
         val original = player.currentMediaItem ?: return
         val trackId = original.mediaId
-        val attempt = if (manual) 1 else ((recoveryAttempts[trackId] ?: 0) + 1).coerceAtMost(5)
         if (!manual && !streamRetry.ready(android.os.SystemClock.elapsedRealtime())) return
+        val httpFailure = generateSequence<Throwable>(player.playerError) { it.cause }
+            .filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>().firstOrNull()
+        if (!manual && retriedMissingAudio && httpFailure?.responseCode == 404 &&
+            !`in`.synthora.musicbox.viewmodels.JamSession.active) {
+            if (PhonePlaybackOwnership.permitsPlayback() && !PhonePlaybackOwnership.localHandoff) {
+                advancePastUnavailableAudio()
+            }
+            return
+        }
+        if (httpFailure?.responseCode == 404) retriedMissingAudio = true
+        val attempt = if (manual) 1 else ((recoveryAttempts[trackId] ?: 0) + 1).coerceAtMost(5)
         recoveryAttempts[trackId] = attempt
         val claim = PhonePlaybackOwnership.token
         val malformed = shouldInvalidateAudio(player.playerError?.errorCode ?: 0, hasTruncatedAudio(player.playerError),
@@ -1029,8 +1046,6 @@ class PlaybackService : MediaLibraryService() {
             `in`.synthora.musicbox.network.NetworkFeedback.notify("This audio could not be read after retrying. Try another song.")
             return
         }
-        val httpFailure = generateSequence<Throwable>(player.playerError) { it.cause }
-            .filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>().firstOrNull()
         if (httpFailure?.responseCode == 401) `in`.synthora.musicbox.network.AudioCredentials.clear()
         val retryAfter = httpFailure?.headerFields?.entries?.firstOrNull { it.key.equals("Retry-After", true) }?.value?.firstOrNull()
         val retryDelay = `in`.synthora.musicbox.network.audioRetryDelay(httpFailure?.responseCode, retryAfter, attempt)
@@ -1105,6 +1120,23 @@ class PlaybackService : MediaLibraryService() {
                 }
             } finally { if (streamRecoveryJob === coroutineContext[Job]) streamRecoveryJob = null }
         }
+    }
+
+    private fun advancePastUnavailableAudio() {
+        // Honor shuffle, but never repeat an unavailable item or wrap an unplayable queue.
+        val nextIndex = player.currentTimeline.getNextWindowIndex(
+            player.currentMediaItemIndex, Player.REPEAT_MODE_OFF, player.shuffleModeEnabled
+        )
+        recoveryShouldResume = false
+        if (nextIndex == C.INDEX_UNSET) {
+            player.pause()
+            `in`.synthora.musicbox.network.NetworkFeedback.notify("This song is unavailable. Choose another song to keep listening.")
+            return
+        }
+        player.seekTo(nextIndex, 0L)
+        player.prepare()
+        player.play()
+        `in`.synthora.musicbox.network.NetworkFeedback.notify("This song is unavailable. Skipping to the next song.")
     }
 
     private val audioAttributes = AudioAttributes.Builder()
@@ -1247,6 +1279,7 @@ class PlaybackService : MediaLibraryService() {
             streamRecoveryJob?.cancel()
             streamRecoveryJob = null
             recoveryAttempts.clear()
+            retriedMissingAudio = false
             malformedAudioRetried.clear()
             if (::silentWatchdog.isInitialized && player.isPlaying) silentWatchdog.notePlaying()
             streamRetry.reset()

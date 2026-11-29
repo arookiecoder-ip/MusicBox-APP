@@ -5,6 +5,27 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CallPlaybackGuardTest {
+    @Test fun transientResumeRequestFailuresAreRetriedUntilTheBudgetIsExhausted() {
+        var calling = true
+        var schedules = 0
+        val guard = CallPlaybackGuard({ calling }, {}, { schedules++ }, {})
+        guard.modeChanged(true)
+        calling = false
+        guard.modeChanged(false)
+        val initialSchedules = schedules
+
+        assertTrue(guard.retryResumeRequest())
+        assertTrue(guard.retryResumeRequest())
+        assertFalse(guard.retryResumeRequest())
+        assertEquals(initialSchedules + 2, schedules)
+
+        guard.explicitPause()
+        assertFalse(guard.retryResumeRequest())
+        calling = true
+        guard.modeChanged(true)
+        assertTrue(guard.retryResumeRequest())
+    }
+
     @Test fun repeatedNormalModePollsKeepTheInterruptedTrackAndLeaseSnapshot() {
         var calling = true
         var current = "original-song:original-lease"

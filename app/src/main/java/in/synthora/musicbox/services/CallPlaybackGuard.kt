@@ -24,6 +24,7 @@ internal class CallPlaybackGuard(
     private var normalSince: Long? = null
     private var settlingUntil = 0L
     private var settlingRetries = 0
+    private var resumeRequestRetries = 0
     private var otherAudioSince: Long? = null
     val isSettlingRetry get() = settlingRetries > 0 && resumePending
     fun readyToResume(): Boolean {
@@ -54,6 +55,7 @@ internal class CallPlaybackGuard(
         focusLossAt=null
         settlingUntil=0L
         settlingRetries=0
+        resumeRequestRetries = 0
         normalSince=null
         cancelResume()
         manualDuringCall=isInCall()
@@ -65,6 +67,7 @@ internal class CallPlaybackGuard(
         focusLossAt=null
         settlingUntil=0L
         settlingRetries=0
+        resumeRequestRetries = 0
         normalSince=null
         manualDuringCall=false
         ownPauseAck=false
@@ -80,8 +83,16 @@ internal class CallPlaybackGuard(
         // asynchronous lease recovery. Retries never extend the call's window.
         if (settlingUntil == 0L) settlingUntil=now+8_000
         resumePending=false
+        resumeRequestRetries = 0
         focusLossAt=null
         cancelResume()
+    }
+
+    fun retryResumeRequest(): Boolean {
+        if (!resumePending || resumeRequestRetries >= 2) return false
+        resumeRequestRetries++
+        scheduleResume()
+        return true
     }
     private fun remember() {
         if (!resumePending) {
