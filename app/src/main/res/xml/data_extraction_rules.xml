@@ -21,6 +21,7 @@
     </device-transfer>
     -->
     <device-transfer>
+        <exclude domain="sharedpref" path="backend_session.xml"/>
         <exclude domain="sharedpref" path="alexa_remote_auth.xml"/>
         <exclude domain="sharedpref" path="shared_playback_output.xml"/>
     </device-transfer>

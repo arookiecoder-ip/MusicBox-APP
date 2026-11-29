@@ -145,6 +145,11 @@ android {
 }
 
 dependencies {
+    constraints {
+        implementation("com.google.guava:guava:33.7.2-android") {
+            because("CVE-2026-102554")
+        }
+    }
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.8.1")
     implementation("com.google.zxing:core:3.5.3")
     implementation(libs.androidx.core.ktx)

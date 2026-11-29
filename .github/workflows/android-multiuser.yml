@@ -1,6 +1,6 @@
-name: Android Production Build
+name: Android Multi-user Verification
 
-# Dedicated multi-user verification using the existing protected signing secret.
+# These test artifacts use the runner's debug identity.
 on:
   push:
     branches:
@@ -37,21 +37,6 @@ jobs:
           cache: gradle
 
       - uses: gradle/actions/setup-gradle@v4
-
-      - name: Prepare the protected APK signing identity
-        env:
-          ANDROID_DEBUG_KEYSTORE_BASE64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_BASE64 }}
-        run: |
-          set -eu
-          umask 077
-          signing_store="$HOME/.android/music-box-debug.keystore"
-          test -n "$ANDROID_DEBUG_KEYSTORE_BASE64" || { echo "Configure the protected signing secret."; exit 1; }
-          mkdir -p "$HOME/.android"
-          printf '%s' "$ANDROID_DEBUG_KEYSTORE_BASE64" | base64 --decode > "$signing_store"
-          keytool -exportcert -keystore "$signing_store" -storepass android -alias androiddebugkey -file "$RUNNER_TEMP/music-box-cert.der" >/dev/null
-          sha256sum "$RUNNER_TEMP/music-box-cert.der" | cut -d ' ' -f 1 > signing-certificate.sha256
-          cmp .github/signing/debug-certificate.sha256 signing-certificate.sha256
-          echo "MUSIC_BOX_SIGNING_STORE=$signing_store" >> "$GITHUB_ENV"
 
       - name: Generate local.properties
         run: |
@@ -93,7 +78,7 @@ jobs:
           name: account-screen-previews
           path: account-screenshots/
 
-      - name: Build the signed debug APK
+      - name: Build the test APK
         run: sh ./gradlew assembleDebug --no-daemon
 
       - name: Verify APK entry points
@@ -109,14 +94,9 @@ jobs:
             app/build/outputs/androidTest-results
             app/build/reports/androidTests
 
-      - name: Upload APK and signing fingerprint
+      - name: Upload test APK
         uses: actions/upload-artifact@v4
         with:
           name: multiuser-debug-apk
           path: |
             app/build/outputs/apk/debug/*.apk
-            signing-certificate.sha256
-
-      - name: Remove private signing material
-        if: always()
-        run: rm -f "$HOME/.android/music-box-debug.keystore"
