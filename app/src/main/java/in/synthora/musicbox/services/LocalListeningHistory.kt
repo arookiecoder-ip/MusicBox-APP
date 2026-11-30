@@ -47,7 +47,8 @@ object LocalListeningHistory {
         // The listen endpoint requires this account's own authenticated YouTube session.
         uploadPendingListens(pending, deliver = { row ->
             AccountScope.current(context)?.id == id &&
-                Backend.post("/api/track/${row.text("video_id")}/listen", row).objectOrEmpty().flag("ok")
+                Backend.post("/api/track/${row.text("video_id")}/listen",
+                    JsonObject(row + ("account_id" to JsonPrimitive(id)))).objectOrEmpty().flag("ok")
         }, acknowledge = { row ->
             mutex.withLock {
                 write(context, id, read(context, id).filter { it.jsonObject.text("event") != row.text("event") })
@@ -78,6 +79,13 @@ internal suspend fun uploadPendingListens(
             when (error.statusCode) {
                 400, 422, 502 -> continue // Leave this listen queued and let the next song try.
                 403 -> return
+                409 -> {
+                    when (error.payload.objectOrEmpty()["error"].objectOrEmpty().text("code")) {
+                        "history_sync_pending" -> continue
+                        "history_account_changed" -> return
+                        else -> throw error
+                    }
+                }
                 else -> throw error
             }
         }
