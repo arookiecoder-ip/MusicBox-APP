@@ -43,6 +43,7 @@ import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaController
 import androidx.media3.session.MediaLibraryService
+import androidx.media3.session.MediaNotification
 import androidx.media3.session.MediaSession
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionError
@@ -306,6 +307,7 @@ class PlaybackService : MediaLibraryService() {
     private var streamRecoveryJob: Job? = null
     private var recoveryShouldResume = false
     private var remoteForegroundBridge = false
+    private lateinit var phoneNotificationProvider: GuardedMediaNotificationProvider
     private lateinit var silentWatchdog: SilentPlaybackWatchdog
 
     /**
@@ -626,7 +628,9 @@ class PlaybackService : MediaLibraryService() {
     private val noisyDuringResume = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY &&
-                (resumeCommands.wantsPlay && !player.isPlaying)) {
+                resumeCommands.wantsPlay && (restoreSessionJob?.isActive == true || resumeSessionJob?.isActive == true) &&
+                !player.playWhenReady) {
+                recordPlaybackEvent("audio_route_noisy")
                 cancelSessionResume()
                 player.pause()
             }
@@ -1154,8 +1158,13 @@ class PlaybackService : MediaLibraryService() {
         lastReportedListen = mediaId
         serviceScope.launch {
             try {
-                val track = database.trackDao().getTrackByUuid(mediaId) ?: return@launch
-                LocalListeningHistory.record(this@PlaybackService, track.toTrack())
+                val track = queueManager.currentQueue.value.firstOrNull { it.uuid == mediaId && !it.ytVideoId.isNullOrBlank() }
+                    ?: database.trackDao().getTrackByUuid(mediaId)?.toTrack()
+                if (track == null || track.ytVideoId.isNullOrBlank()) {
+                    if (lastReportedListen == mediaId) lastReportedListen = null
+                    return@launch
+                }
+                LocalListeningHistory.record(this@PlaybackService, track)
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
                 if (lastReportedListen == mediaId) lastReportedListen = null
@@ -1429,9 +1438,11 @@ class PlaybackService : MediaLibraryService() {
         // Configure Media3 to use the same Notification ID and Channel
         // This prevents notification conflicts on Samsung and other devices
         val notificationProvider = MusicNotificationProvider(applicationContext, 1, "media_playback")
-        setMediaNotificationProvider(GuardedMediaNotificationProvider(notificationProvider,
+        phoneNotificationProvider = GuardedMediaNotificationProvider(notificationProvider,
             { activeService.get() === this && outputPrefs.getString("playback_output", "PHONE") == "PHONE" },
-            ::onPhoneForegroundDenied, { holdSongPreparationNotification() || holdNotificationHandoff() || holdRecoveryNotification() }))
+            ::onPhoneForegroundDenied, { holdSongPreparationNotification() || holdNotificationHandoff() || holdRecoveryNotification() },
+            publishForegroundUpdate = ::postForegroundPlaybackNotification)
+        setMediaNotificationProvider(phoneNotificationProvider)
 
         database = MusicDatabase.getDatabase(applicationContext)
         audioManager = getSystemService(AUDIO_SERVICE) as AudioManager
@@ -1540,7 +1551,16 @@ class PlaybackService : MediaLibraryService() {
                         networkInterruption.remember(player.currentMediaItem?.mediaId, PhonePlaybackOwnership.token,
                             player.playWhenReady || recoveryShouldResume || leaseInterruption.pending || PhonePlaybackOwnership.remoteControlled)
                     }
-                    if (online) { streamRetry.reset(); upcomingPreloader?.networkRestored(); recoverAfterNetworkReconnect() }
+                    if (online) {
+                        streamRetry.reset()
+                        upcomingPreloader?.networkRestored()
+                        recoverAfterNetworkReconnect()
+                        serviceScope.launch {
+                            try { LocalListeningHistory.sync(this@PlaybackService) }
+                            catch (e: CancellationException) { throw e }
+                            catch (e: Exception) { Log.w(TAG, "Couldn't sync pending device listening history") }
+                        }
+                    }
                     updatePreloader()
                 } catch (e: CancellationException) { throw e }
                 catch (e: Exception) { Log.e(TAG, "Connectivity recovery failed", e) }
@@ -1659,7 +1679,7 @@ class PlaybackService : MediaLibraryService() {
         val bitmapLoader = SharedArtworkBitmapLoader(this, serviceScope)
 
         val sessionPlayer = ResumableSessionPlayer(player, { resumeFromSession() },
-            onPause = { callGuard.explicitPause(); cancelSessionResume(); player.pause() },
+            onPause = { recordPlaybackEvent("session_pause"); cancelSessionResume(); player.pause() },
             onStop = { callGuard.explicitPause(); saveResumptionState(); cancelSessionResume(); player.stop() })
         mediaSession = MediaLibrarySession.Builder(this, JamSessionPlayer(sessionPlayer) { action,value ->
             val session=mediaSession
@@ -1749,7 +1769,15 @@ class PlaybackService : MediaLibraryService() {
                 .setShowActionsInCompactView(0)).build()
         // Retain a service already promoted during real playback. Never use an
         // outage to create a new, unauthorized background playback service.
-        startForeground(1, notification)
+        getSystemService(NotificationManager::class.java).notify(1, notification)
+        return true
+    }
+
+    private fun postForegroundPlaybackNotification(notification: MediaNotification): Boolean {
+        if (!::player.isInitialized || !isPlaybackOngoing ||
+            outputPrefs.getString("playback_output", "PHONE") != "PHONE" ||
+            !phonePlaybackNeedsForeground(player.playWhenReady, player.playbackState)) return false
+        getSystemService(NotificationManager::class.java).notify(notification.notificationId, notification.notification)
         return true
     }
 
@@ -1780,7 +1808,12 @@ class PlaybackService : MediaLibraryService() {
         // Keep the session foreground while playback continues with the app hidden.
         try {
             if (holdRecoveryNotification()) return
-            super.onUpdateNotification(session, startInForegroundRequired ||
+            val rendererNeedsForeground = phonePlaybackNeedsForeground(player.playWhenReady, player.playbackState)
+            // Call recovery can resume the renderer before Media3's notification controller
+            // sees Play. A paused notification update can otherwise demote this service.
+            if (isPlaybackOngoing && rendererNeedsForeground &&
+                phoneNotificationProvider.refresh(session) { postForegroundPlaybackNotification(it) }) return
+            super.onUpdateNotification(session, startInForegroundRequired || rendererNeedsForeground ||
                 recoveryShouldResume || leaseInterruption.pending)
         } catch (e: Exception) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
@@ -1794,6 +1827,7 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private fun onPhoneForegroundDenied() {
+        if (::player.isInitialized) recordPlaybackEvent("foreground_denied")
         cancelSessionResume()
         cancelledMedia3Resume = true
         // Android did not grant a background playback start. Do not keep audio running
@@ -2029,6 +2063,7 @@ class PlaybackService : MediaLibraryService() {
                     KeyEvent.KEYCODE_MEDIA_PLAY -> cancelledMedia3Resume = false
                     KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_HEADSETHOOK -> {
                         if (resumeCommands.wantsPlay && !player.isPlaying) {
+                            recordPlaybackEvent("media_toggle_pause", keyEvent.keyCode)
                             cancelSessionResume()
                             player.pause()
                             return true

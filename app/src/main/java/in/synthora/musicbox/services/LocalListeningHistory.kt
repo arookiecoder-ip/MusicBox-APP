@@ -12,6 +12,7 @@ import java.security.MessageDigest
 /** Encrypted, bounded, per-account pending history. Never sent to download credentials. */
 object LocalListeningHistory {
     private val mutex = Mutex()
+    private val syncMutex = Mutex()
     private fun prefs(context: Context, id: String) = context.getSharedPreferences(
         "listening_" + MessageDigest.getInstance("SHA-256").digest(id.toByteArray()).joinToString("") { "%02x".format(it) }, Context.MODE_PRIVATE)
     private fun read(context: Context, id: String): List<JsonElement> = runCatching {
@@ -39,18 +40,19 @@ object LocalListeningHistory {
         }
         sync(context)
     }
-    suspend fun sync(context: Context) = mutex.withLock {
+    suspend fun sync(context: Context) = syncMutex.withLock {
         val id = AccountScope.current(context)?.id ?: return@withLock
         if (!Backend.hasSession()) return@withLock
-        val profile = Backend.get("/api/profile_status/", mapOf("audio_check" to "0")).objectOrEmpty()
-        if (!profile.flag("youtube_auth_working") || !profile.flag("youtube_own_session")) return@withLock
-        for (row in read(context, id).reversed()) {
-            if (AccountScope.current(context)?.id != id) return@withLock
-            val raw = row.jsonObject
-            val result = Backend.post("/api/track/${raw.text("video_id")}/listen", raw).objectOrEmpty()
-            if (!result.flag("ok")) return@withLock
-            write(context, id, read(context, id).filter { it.jsonObject.text("event") != raw.text("event") })
-        }
+        val pending = mutex.withLock { read(context, id).map { it.jsonObject }.asReversed() }
+        // The listen endpoint requires this account's own authenticated YouTube session.
+        uploadPendingListens(pending, deliver = { row ->
+            AccountScope.current(context)?.id == id &&
+                Backend.post("/api/track/${row.text("video_id")}/listen", row).objectOrEmpty().flag("ok")
+        }, acknowledge = { row ->
+            mutex.withLock {
+                write(context, id, read(context, id).filter { it.jsonObject.text("event") != row.text("event") })
+            }
+        })
     }
     suspend fun history(context: Context): JsonArray {
         val id = AccountScope.current(context)?.id ?: return JsonArray(emptyList())
@@ -62,5 +64,24 @@ object LocalListeningHistory {
         catch (_: Exception) { JsonArray(emptyList()) }
         if (AccountScope.current(context)?.id != id) return JsonArray(emptyList())
         return mutex.withLock { JsonArray((read(context, id) + remote).distinctBy { it.jsonObject.text("video_id", "videoId") }) }
+    }
+}
+
+internal suspend fun uploadPendingListens(
+    rows: List<JsonObject>,
+    deliver: suspend (JsonObject) -> Boolean,
+    acknowledge: suspend (JsonObject) -> Unit
+) {
+    for (row in rows) {
+        val delivered = try { deliver(row) }
+        catch (error: BackendHttpException) {
+            when (error.statusCode) {
+                400, 422, 502 -> continue // Leave this listen queued and let the next song try.
+                403 -> return
+                else -> throw error
+            }
+        }
+        if (!delivered) return
+        acknowledge(row)
     }
 }

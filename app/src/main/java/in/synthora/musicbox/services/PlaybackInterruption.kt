@@ -1,5 +1,11 @@
 package `in`.synthora.musicbox.services
 
+import androidx.media3.common.Player
+
+/** Use the renderer's current state when the notification controller is one update behind. */
+internal fun phonePlaybackNeedsForeground(playWhenReady: Boolean, playbackState: Int): Boolean =
+    playWhenReady && (playbackState == Player.STATE_BUFFERING || playbackState == Player.STATE_READY)
+
 /** Resume only the exact playback intent interrupted by an ownership outage. */
 internal class PlaybackInterruption {
     private var mediaId: String? = null

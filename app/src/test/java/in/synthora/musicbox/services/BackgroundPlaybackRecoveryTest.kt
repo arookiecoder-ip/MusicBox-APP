@@ -314,4 +314,12 @@ class BackgroundPlaybackRecoveryTest {
         assertFalse(retainRecoveryNotification(false,true,false,false,false,false,false,callPending=true))
     }
 
+    @Test fun foregroundNotificationFollowsRendererAsSoonAsCallResumeRequestsPlay() {
+        assertTrue(phonePlaybackNeedsForeground(true, androidx.media3.common.Player.STATE_READY))
+        assertTrue(phonePlaybackNeedsForeground(true, androidx.media3.common.Player.STATE_BUFFERING))
+        assertFalse(phonePlaybackNeedsForeground(false, androidx.media3.common.Player.STATE_READY))
+        assertFalse(phonePlaybackNeedsForeground(true, androidx.media3.common.Player.STATE_IDLE))
+        assertFalse(phonePlaybackNeedsForeground(true, androidx.media3.common.Player.STATE_ENDED))
+    }
+
 }

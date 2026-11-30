@@ -349,12 +349,18 @@ class QueueSelectionRegressionTest {
                             kotlinx.coroutines.runBlocking { clockJob.cancelAndJoin() }
                         } finally { clockScope.cancel() }
                         val audioManager=context.getSystemService(android.media.AudioManager::class.java)
+                        val activityManager = context.getSystemService(android.app.ActivityManager::class.java)
+                        @Suppress("DEPRECATION")
+                        fun phoneServiceIsForeground() = activityManager.getRunningServices(Int.MAX_VALUE).any {
+                            it.service.className == PlaybackService::class.java.name && it.foreground
+                        }
                         fun mode(value:Int) {
                             instrumentation.runOnMainSync { audioManager.mode=value }
                             waitForState("Audio mode did not change") { audioManager.mode==value }
                         }
                         assertTrue(kotlinx.coroutines.runBlocking { manager.seekToQueueEntry(songs[0].uuid) })
                         waitFor(songs[0].uuid,true)
+                        waitForState("Playback service never entered the foreground", ::phoneServiceIsForeground)
                         val focusRequest=android.media.AudioFocusRequest.Builder(android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
                             .setAudioAttributes(android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_VOICE_COMMUNICATION).build())
                             .setOnAudioFocusChangeListener({},android.os.Handler(android.os.Looper.getMainLooper())).build()
@@ -365,6 +371,7 @@ class QueueSelectionRegressionTest {
                             instrumentation.runOnMainSync { audioManager.abandonAudioFocusRequest(focusRequest) }
                             android.os.SystemClock.sleep(700)
                             instrumentation.runOnMainSync { assertFalse("Focus gain while call is active must not resume",controller.isPlaying) }
+                            assertTrue("Call pause demoted the foreground playback service", phoneServiceIsForeground())
                             // MODE_NORMAL can precede the call's final audio buffers.
                             val lingering = android.media.MediaPlayer()
                             try {
@@ -381,6 +388,7 @@ class QueueSelectionRegressionTest {
                                     assertFalse("Playback must wait for the call audio route to settle", controller.isPlaying)
                                 }
                                 waitFor(songs[0].uuid, true)
+                                assertTrue("Resumed playback lost its foreground service", phoneServiceIsForeground())
                                 instrumentation.runOnMainSync { lingering.stop() }
                             } finally { instrumentation.runOnMainSync { lingering.release() } }
                             waitFor(songs[0].uuid,true)
