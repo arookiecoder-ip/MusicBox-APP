@@ -516,9 +516,7 @@ class PlaybackService : MediaLibraryService() {
     // playback pauses and resumes by itself - no READ_PHONE_STATE needed. Focus can come back
     // briefly while the call is connecting; AudioManager.mode (no permission) tells us a call is
     // still live, so we hold the resume until the mode returns to normal.
-    private fun inCall() = audioManager.mode == AudioManager.MODE_IN_CALL ||
-        audioManager.mode == AudioManager.MODE_IN_COMMUNICATION ||
-        audioManager.mode == AudioManager.MODE_RINGTONE
+    private fun inCall() = isCallAudioMode(audioManager.mode)
 
     private var callResumeMediaId: String? = null
     private var callResumeToken = ""
@@ -541,11 +539,8 @@ class PlaybackService : MediaLibraryService() {
                 mainHandler.postDelayed(this,250)
                 return
             }
-            // Do not take playback back from another music app selected during
-            // the call or during Android's final focus handoff.
+            // A call's audio route can remain active after its mode returns to normal.
             if (callGuard.waitForAudioRelease(audioManager.isMusicActive && !player.isPlaying)) {
-                // Waiting is not an explicit Play: retain the call's resume
-                // intent until the remaining audio releases (or another app wins).
                 if (callGuard.resumePending) mainHandler.postDelayed(this, 250)
                 return
             }
@@ -569,16 +564,17 @@ class PlaybackService : MediaLibraryService() {
         nowMs = { android.os.SystemClock.elapsedRealtime() },
         onInterruption = { mainHandler.removeCallbacks(callModePoll); mainHandler.post(callModePoll) },
         onResumeRemembered = {
+            recordPlaybackEvent("call_resume_pending")
             callResumeMediaId=player.currentMediaItem?.mediaId
             callResumeToken=PhonePlaybackOwnership.token
         }
     )
     private var observedCallMode: Int? = null
-    private fun observeCallMode() {
-        val mode=audioManager.mode
+    private fun observeCallMode(mode: Int = audioManager.mode) {
         if (::player.isInitialized && observedCallMode != mode) {
             observedCallMode=mode
-            callGuard.modeChanged(player.playWhenReady)
+            recordPlaybackEvent("call_mode", mode)
+            callGuard.modeChanged(player.playWhenReady, isCallAudioMode(mode))
         }
     }
     private val callModePoll: Runnable = object : Runnable {
@@ -588,8 +584,8 @@ class PlaybackService : MediaLibraryService() {
         }
     }
     private val callModeListener = if (android.os.Build.VERSION.SDK_INT >= 31)
-        AudioManager.OnModeChangedListener {
-            observeCallMode()
+        AudioManager.OnModeChangedListener { mode ->
+            observeCallMode(mode)
         } else null
 
     private val outputPrefs by lazy { getSharedPreferences("music_settings_prefs", MODE_PRIVATE) }
@@ -852,14 +848,20 @@ class PlaybackService : MediaLibraryService() {
                         if (callGuard.resumePending) mainHandler.postDelayed(resumeAfterCall, 250)
                         return@launch
                     }
-                    callGuard.resumeConsumed()
                 }
                 publishResumedQueue()
-                if (player.playerError != null) recoverCurrentStream(manual = true)
-                else {
+                if (player.playerError != null) {
+                    recoverCurrentStream(manual = true)
+                    if (fromCall) callGuard.resumeConsumed()
+                } else {
                     if (player.playbackState == Player.STATE_ENDED) player.seekToDefaultPosition()
                     if (player.playbackState == Player.STATE_IDLE) player.prepare()
                     player.play()
+                    if (fromCall) {
+                        recordPlaybackEvent("call_resume")
+                        if (player.playWhenReady) callGuard.resumeConsumed()
+                        else if (!callGuard.retryResumeRequest()) callGuard.explicitPause()
+                    }
                 }
             } catch (e: Exception) {
                 if (e is CancellationException && e !is kotlinx.coroutines.TimeoutCancellationException) throw e
@@ -1510,7 +1512,7 @@ class PlaybackService : MediaLibraryService() {
             leaseRenewed = { offlineReconciliation.reconciled(); recoverAfterLeaseRenewal() },
             offlineAudioAvailable = ::canContinueCurrentAudioOffline,
             ownershipOutage = ::recoverAfterLeaseRenewal,
-            recoveryPending = { leaseInterruption.pending || networkInterruption.pending || recoveryShouldResume },
+            recoveryPending = { leaseInterruption.pending || networkInterruption.pending || recoveryShouldResume || callGuard.resumePending },
             pauseForHandoff = { pausePhoneForHandoff() }).start()
 
         silentWatchdog = SilentPlaybackWatchdog(

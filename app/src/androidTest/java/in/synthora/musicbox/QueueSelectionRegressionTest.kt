@@ -378,9 +378,10 @@ class QueueSelectionRegressionTest {
                                 mode(android.media.AudioManager.MODE_NORMAL)
                                 android.os.SystemClock.sleep(1_600)
                                 instrumentation.runOnMainSync {
-                                    assertFalse("Call audio must finish before automatic resume", controller.isPlaying)
-                                    lingering.stop()
+                                    assertFalse("Playback must wait for the call audio route to settle", controller.isPlaying)
                                 }
+                                waitFor(songs[0].uuid, true)
+                                instrumentation.runOnMainSync { lingering.stop() }
                             } finally { instrumentation.runOnMainSync { lingering.release() } }
                             waitFor(songs[0].uuid,true)
                             // Several OEM focus-loss callbacks can arrive just after hang-up.

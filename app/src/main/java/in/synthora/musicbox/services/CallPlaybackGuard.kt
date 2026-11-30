@@ -1,6 +1,14 @@
 package `in`.synthora.musicbox.services
 
+import android.media.AudioManager
 import androidx.media3.common.Player
+
+internal fun isCallAudioMode(mode: Int): Boolean = when (mode) {
+    AudioManager.MODE_RINGTONE, AudioManager.MODE_IN_CALL, AudioManager.MODE_IN_COMMUNICATION,
+    AudioManager.MODE_CALL_SCREENING, AudioManager.MODE_CALL_REDIRECT,
+    AudioManager.MODE_COMMUNICATION_REDIRECT -> true
+    else -> false
+}
 
 /** Call interruptions retain intent; an explicit Play during the call is a user override. */
 internal class CallPlaybackGuard(
@@ -40,13 +48,12 @@ internal class CallPlaybackGuard(
     val needsModePolling get() = resumePending || manualDuringCall || focusLossAt?.let { nowMs()-it in 0..10_000 } == true
     val blocksAutomaticPlayback get() = isInCall() && !manualDuringCall
 
-    /** Call audio/focus can linger briefly after NORMAL; a different music app wins. */
+    /** Allow the audio route to settle. Android audio focus decides whether playback can start. */
     fun waitForAudioRelease(otherAudioActive: Boolean): Boolean {
         if (!otherAudioActive) { otherAudioSince = null; return false }
         val now = nowMs()
         val since = otherAudioSince ?: now.also { otherAudioSince = it }
-        if (now - since >= 2_500) explicitPause()
-        return true
+        return now - since < 2_500
     }
 
     fun explicitPlay() {
@@ -107,8 +114,8 @@ internal class CallPlaybackGuard(
         ownPauseAck=true
         try { pause() } catch(error:Throwable) { ownPauseAck=false;throw error }
     }
-    fun modeChanged(wantsPlayback:Boolean) {
-        if(isInCall()) {
+    fun modeChanged(wantsPlayback:Boolean, callActive: Boolean = isInCall()) {
+        if(callActive) {
             settlingUntil=0L
             settlingRetries=0
             normalSince=null

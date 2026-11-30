@@ -1,10 +1,30 @@
 package `in`.synthora.musicbox.services
 
+import android.media.AudioManager
 import androidx.media3.common.Player
 import org.junit.Assert.*
 import org.junit.Test
 
 class CallPlaybackGuardTest {
+    @Test fun redirectedCallsAndCallScreeningAreRecognized() {
+        assertTrue(isCallAudioMode(AudioManager.MODE_CALL_REDIRECT))
+        assertTrue(isCallAudioMode(AudioManager.MODE_COMMUNICATION_REDIRECT))
+        assertTrue(isCallAudioMode(AudioManager.MODE_CALL_SCREENING))
+        assertFalse(isCallAudioMode(AudioManager.MODE_NORMAL))
+    }
+
+    @Test fun queuedCallModeCallbackPreservesIntentEvenIfCurrentModeHasAlreadyChanged() {
+        var now = 1_000L
+        var pauses = 0
+        val guard = CallPlaybackGuard({ false }, { pauses++ }, {}, {}, nowMs = { now })
+        guard.modeChanged(true, callActive = true)
+        guard.modeChanged(false, callActive = false)
+        assertEquals(1, pauses)
+        assertTrue(guard.resumePending)
+        now += 750
+        assertTrue(guard.readyToResume())
+    }
+
     @Test fun transientResumeRequestFailuresAreRetriedUntilTheBudgetIsExhausted() {
         var calling = true
         var schedules = 0
@@ -207,14 +227,14 @@ class CallPlaybackGuardTest {
         assertFalse(guard.waitForAudioRelease(false)); assertTrue(guard.resumePending)
         guard.resumeConsumed(); assertFalse(guard.resumePending)
     }
-    @Test fun sustainedOtherMusicCancelsRecoveryAndExplicitPauseClearsItsWindow() {
+    @Test fun lingeringAudioDoesNotDiscardResumeIntentButExplicitPauseDoes() {
         var calling = true; var now = 1_000L
         val guard = CallPlaybackGuard({ calling }, {}, {}, {}, nowMs = { now })
         guard.modeChanged(true); calling = false; guard.modeChanged(false)
         assertTrue(guard.waitForAudioRelease(true))
-        now += 2_500; assertTrue(guard.waitForAudioRelease(true)); assertFalse(guard.resumePending)
-        calling = true; guard.modeChanged(true); guard.explicitPause()
-        now += 5_000; calling = false; guard.modeChanged(false)
+        now += 2_500; assertFalse(guard.waitForAudioRelease(true)); assertTrue(guard.resumePending)
+        guard.explicitPause()
+        now += 5_000; guard.modeChanged(false)
         assertFalse(guard.resumePending)
     }
     @Test fun expiredAndRenewedOwnLeasesCanRecoverButRemoteHandoffsCannot() {
