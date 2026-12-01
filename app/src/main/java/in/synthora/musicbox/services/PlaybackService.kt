@@ -159,7 +159,7 @@ class PlaybackService : MediaLibraryService() {
             if (service.remoteForegroundBridge) return
             val visible = androidx.lifecycle.ProcessLifecycleOwner.get().lifecycle.currentState
                 .isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
-            if (!canJoinRemoteForeground(visible, service.isPlaybackOngoing, service.remoteForegroundBridge,
+            if (!canJoinRemoteForeground(visible, service.hasPlaybackForeground, service.remoteForegroundBridge,
                     service.outputPrefs.getString("playback_output", "PHONE") == "PHONE")) return
             try {
                 service.startForeground(1002, notification)
@@ -621,6 +621,8 @@ class PlaybackService : MediaLibraryService() {
     private var resumeSessionClaim: String? = null
     private var cancelledMedia3Resume = false
     private var resumptionForegroundStarted = false
+    private var playbackServiceStarted = false
+    private val hasPlaybackForeground get() = isPlaybackOngoing || resumptionForegroundStarted
     private var lastSavedResumeQueue = ""
     private var resumeQueuePublicationPending = false
     private var resumeQueuePublishJob: Job? = null
@@ -783,6 +785,21 @@ class PlaybackService : MediaLibraryService() {
             cancelledMedia3Resume = false // This is a new command under a different lease.
         }
         if(explicit) callGuard.explicitPlay()
+        if (explicit && !hasPlaybackForeground && !remoteForegroundBridge) {
+            val needsServiceStart = !playbackServiceStarted
+            try {
+                // Claim foreground access while the Play command is being handled,
+                // before the asynchronous audio and ownership checks.
+                if (needsServiceStart) {
+                    androidx.core.content.ContextCompat.startForegroundService(this, Intent(this, PlaybackService::class.java))
+                }
+                startResumptionForeground()
+            } catch (error: RuntimeException) {
+                onPhoneForegroundDenied()
+                if (needsServiceStart) stopSelf()
+                return
+            }
+        }
         val request = resumeCommands.play()
         val claimAtStart = PhonePlaybackOwnership.token
         resumeSessionClaim = claimAtStart
@@ -938,6 +955,7 @@ class PlaybackService : MediaLibraryService() {
     private val recoveryCancelAuthorization = RecoveryCancelAuthorization()
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        playbackServiceStarted = true
         if (intent?.action == "in.synthora.musicbox.CANCEL_RECOVERY") {
             if (!recoveryCancelAuthorization.accepts(runCatching { intent.getStringExtra("recovery_cancel_proof") }.getOrNull())) return START_NOT_STICKY
             cancelSessionResume()
@@ -953,13 +971,7 @@ class PlaybackService : MediaLibraryService() {
         // deadline applies even when artwork/network/audio preparation is slow.
         if (intent?.action == Intent.ACTION_MEDIA_BUTTON) {
             try {
-                val notification = androidx.core.app.NotificationCompat.Builder(this, "media_playback")
-                    .setSmallIcon(R.drawable.media3_notification_small_icon)
-                    .setContentTitle(resumePrefs.getString("resume_title", null)?.takeIf { it.isNotBlank() } ?: "Music Box")
-                    .setContentText("Preparing playback…")
-                    .setOnlyAlertOnce(true).setOngoing(true).build()
-                startForeground(1, notification)
-                resumptionForegroundStarted = true
+                startResumptionForeground()
                 serviceScope.launch {
                     delay(4_000)
                     mediaSession?.let { onUpdateNotification(it, false) }
@@ -977,6 +989,16 @@ class PlaybackService : MediaLibraryService() {
             Log.e(TAG, "Error in super.onStartCommand: ${e.message}", e)
             START_STICKY
         }
+    }
+
+    private fun startResumptionForeground() {
+        val notification = androidx.core.app.NotificationCompat.Builder(this, "media_playback")
+            .setSmallIcon(R.drawable.media3_notification_small_icon)
+            .setContentTitle(resumePrefs.getString("resume_title", null)?.takeIf { it.isNotBlank() } ?: "Music Box")
+            .setContentText("Preparing playback…")
+            .setOnlyAlertOnce(true).setOngoing(true).build()
+        startForeground(1, notification)
+        resumptionForegroundStarted = true
     }
 
     /**
@@ -1679,7 +1701,12 @@ class PlaybackService : MediaLibraryService() {
         val bitmapLoader = SharedArtworkBitmapLoader(this, serviceScope)
 
         val sessionPlayer = ResumableSessionPlayer(player, { resumeFromSession() },
-            onPause = { recordPlaybackEvent("session_pause"); cancelSessionResume(); player.pause() },
+            onPause = {
+                recordPlaybackEvent("session_pause")
+                cancelSessionResume()
+                player.pause()
+                if (resumptionForegroundStarted) mediaSession?.let { onUpdateNotification(it, false) }
+            },
             onStop = { callGuard.explicitPause(); saveResumptionState(); cancelSessionResume(); player.stop() })
         mediaSession = MediaLibrarySession.Builder(this, JamSessionPlayer(sessionPlayer) { action,value ->
             val session=mediaSession
@@ -1722,7 +1749,8 @@ class PlaybackService : MediaLibraryService() {
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         if (`in`.synthora.musicbox.viewmodels.JamSession.active && player.playWhenReady) {
-            super.onTaskRemoved(rootIntent);return
+            if (!resumptionForegroundStarted) super.onTaskRemoved(rootIntent)
+            return
         }
         PhonePlaybackOwnership.taskDismissed()
         saveResumptionState()
@@ -1740,7 +1768,7 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private fun holdSongPreparationNotification(): Boolean = retainSongPreparationNotification(
-        outputPrefs.getString("playback_output", "PHONE") == "PHONE", isPlaybackOngoing,
+        outputPrefs.getString("playback_output", "PHONE") == "PHONE", hasPlaybackForeground,
         PhonePlaybackOwnership.preparingSong)
 
     private fun holdNotificationHandoff(): Boolean = remoteForegroundBridge &&
@@ -1750,7 +1778,7 @@ class PlaybackService : MediaLibraryService() {
     @OptIn(UnstableApi::class)
     private fun holdRecoveryNotification(): Boolean {
         if (!::player.isInitialized || !retainRecoveryNotification(
-                outputPrefs.getString("playback_output", "PHONE") == "PHONE", isPlaybackOngoing,
+                outputPrefs.getString("playback_output", "PHONE") == "PHONE", hasPlaybackForeground,
                 player.isPlaying, leaseInterruption.pending, networkInterruption.pending,
                 recoveryShouldResume || recoveryLoading.value || (player.playWhenReady && player.playbackState == Player.STATE_BUFFERING), PhonePlaybackOwnership.localHandoff, callGuard.resumePending)) return false
         val session = mediaSession ?: return false
@@ -1774,7 +1802,7 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private fun postForegroundPlaybackNotification(notification: MediaNotification): Boolean {
-        if (!::player.isInitialized || !isPlaybackOngoing ||
+        if (!::player.isInitialized || !hasPlaybackForeground ||
             outputPrefs.getString("playback_output", "PHONE") != "PHONE" ||
             !phonePlaybackNeedsForeground(player.playWhenReady, player.playbackState)) return false
         getSystemService(NotificationManager::class.java).notify(notification.notificationId, notification.notification)
@@ -1787,9 +1815,6 @@ class PlaybackService : MediaLibraryService() {
             !player.isPlaying && !PhonePlaybackOwnership.localHandoff &&
             (restoreSessionJob?.isActive == true || resumeSessionJob?.isActive == true || recoveryShouldResume || leaseInterruption.pending || networkInterruption.pending ||
                 (player.playWhenReady && player.playbackState == Player.STATE_BUFFERING))
-        if (resumptionForegroundStarted && !player.isPlaying &&
-            (restoreSessionJob?.isActive == true || resumeSessionJob?.isActive == true)) return
-        resumptionForegroundStarted = false
         // The already-authorized foreground service must survive preparation. It
         // adopts the normal local media notification as soon as audio actually starts.
         if (holdSongPreparationNotification()) return
@@ -1800,6 +1825,7 @@ class PlaybackService : MediaLibraryService() {
             remoteForegroundBridge = false
         }
         if (outputPrefs.getString("playback_output", "PHONE") != "PHONE") {
+            resumptionForegroundStarted = false
             stopForeground(STOP_FOREGROUND_DETACH)
             getSystemService(NotificationManager::class.java).cancel(1)
             return
@@ -1809,6 +1835,15 @@ class PlaybackService : MediaLibraryService() {
         try {
             if (holdRecoveryNotification()) return
             val rendererNeedsForeground = phonePlaybackNeedsForeground(player.playWhenReady, player.playbackState)
+            if (resumptionForegroundStarted) {
+                if (rendererNeedsForeground) {
+                    phoneNotificationProvider.refresh(session) { postForegroundPlaybackNotification(it) }
+                    return
+                }
+                if (restoreSessionJob?.isActive == true || resumeSessionJob?.isActive == true) return
+                resumptionForegroundStarted = false
+                stopForeground(STOP_FOREGROUND_DETACH)
+            }
             // Call recovery can resume the renderer before Media3's notification controller
             // sees Play. A paused notification update can otherwise demote this service.
             if (isPlaybackOngoing && rendererNeedsForeground &&
@@ -1827,6 +1862,7 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private fun onPhoneForegroundDenied() {
+        if (resumptionForegroundStarted) return
         if (::player.isInitialized) recordPlaybackEvent("foreground_denied")
         cancelSessionResume()
         cancelledMedia3Resume = true

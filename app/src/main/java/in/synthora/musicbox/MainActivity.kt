@@ -122,6 +122,7 @@ import `in`.synthora.musicbox.ui.screens.PlayerScreen
 import `in`.synthora.musicbox.ui.screens.PlaylistDetailScreen
 import `in`.synthora.musicbox.ui.screens.SearchScreen
 import `in`.synthora.musicbox.ui.theme.JUKETheme
+import `in`.synthora.musicbox.ui.theme.AppThemeMode
 import `in`.synthora.musicbox.viewmodels.AccountViewModel
 import `in`.synthora.musicbox.viewmodels.AlbumDetailViewModel
 import `in`.synthora.musicbox.viewmodels.AuthStage
@@ -240,8 +241,24 @@ class MainActivity : ComponentActivity() {
             }
             val account: AccountViewModel = viewModel()
             val accountState by account.state.collectAsStateWithLifecycle()
+            val themePreferences = remember { getSharedPreferences("music_settings_prefs", MODE_PRIVATE) }
+            var themeMode by remember {
+                mutableStateOf(AppThemeMode.fromPreference(themePreferences.getString(AppThemeMode.preferenceKey, null)))
+            }
+            val changeTheme: (AppThemeMode) -> Unit = { mode ->
+                themeMode = mode
+                themePreferences.edit().putString(AppThemeMode.preferenceKey, mode.name).apply()
+            }
+            val darkTheme = themeMode.isDark(androidx.compose.foundation.isSystemInDarkTheme())
+            LaunchedEffect(darkTheme) {
+                androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).apply {
+                    isAppearanceLightStatusBars = !darkTheme
+                    isAppearanceLightNavigationBars = !darkTheme
+                }
+            }
 
             JUKETheme(
+                darkTheme = darkTheme,
                 extractedColors = themeColors
             ) {
                 val inviteToken=pendingJamInvite.value
@@ -778,6 +795,8 @@ class MainActivity : ComponentActivity() {
                                     jam = jamViewModel,
                                     account = account,
                                     music = musicViewModel,
+                                    themeMode = themeMode,
+                                    onThemeChange = changeTheme,
                                     onNavigateBack = { navController.popBackStack() },
                                     onNavigateToPowerTools = { navController.navigate("settings/power") },
                                     onNavigateToAccount = { navController.navigate("settings/account") },
@@ -919,6 +938,7 @@ class MainActivity : ComponentActivity() {
                             shape = androidx.compose.foundation.shape.RoundedCornerShape(4.dp),
                             color = `in`.synthora.musicbox.ui.theme.glassSheetColor()) {
                             SettingsScreen(account = account, music = musicViewModel, jam = jamViewModel,
+                                themeMode = themeMode, onThemeChange = changeTheme,
                                 onNavigateBack = { showProfile = false },
                                 onNavigateToPowerTools = { showProfile = false; navController.navigate("settings/power") },
                                 onNavigateToAccount = { showProfile = false; navController.navigate("settings/account") })

@@ -331,6 +331,7 @@ fun PlayerScreen(
     val displayTrack = if (romanizeLyrics) romanizedTrack ?: currentTrack else currentTrack
 
     val stableQueueTrack = remember(currentTrack) { currentTrack }
+    val queueDark = isGlassDark()
     val queueContent: @Composable () -> Unit = {
         val queuePresentation = remember(musicViewModel) {
             musicViewModel.uiState.map { Triple(it.queue, it.queueIndex, it.currentTrack) }.distinctUntilChanged()
@@ -461,7 +462,7 @@ fun PlayerScreen(
                         else if (output == `in`.synthora.musicbox.viewmodels.PlaybackOutput.PHONE) PhoneVolumeRow()
                         Spacer(Modifier.height(8.dp))
                     }
-                }, queue = { queueContent() })
+                }, queue = { JUKETheme(darkTheme = queueDark) { queueContent() } })
             }
         }
         }

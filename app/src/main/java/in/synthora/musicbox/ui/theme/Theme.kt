@@ -13,6 +13,21 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 
+enum class AppThemeMode(val label: String) {
+    DEVICE("Match device"), LIGHT("Light"), DARK("Dark");
+
+    fun isDark(deviceDark: Boolean): Boolean = when (this) {
+        DEVICE -> deviceDark
+        LIGHT -> false
+        DARK -> true
+    }
+
+    companion object {
+        const val preferenceKey = "theme_mode"
+        fun fromPreference(value: String?): AppThemeMode = entries.firstOrNull { it.name == value } ?: DEVICE
+    }
+}
+
 // Neutral, Apple-style surfaces: true black / soft off-white, grouped grays for raised layers.
 private val DarkColorScheme = darkColorScheme(
     primary = Color(0xFFFF8A3D),

@@ -148,22 +148,30 @@ fun QueueBottomSheetContent(currentTrack: Track, queue: List<Track>, queueIndex:
         }
     }
     val colors = uiState.extractedColors
-    // Lighten the artwork accent for readable titles on the dark ambient backdrop.
-    val accent by animateColorAsState(colors?.primary?.let { lerp(it, Color.White, .65f) }
-        ?: MaterialTheme.colorScheme.primary, tween(700), label = "Queue accent")
+    val dark = `in`.synthora.musicbox.ui.theme.isGlassDark()
+    val scheme = MaterialTheme.colorScheme
+    val accent by animateColorAsState(
+        if (dark) colors?.primary?.let { lerp(it, Color.White, .65f) } ?: scheme.primary
+        else scheme.onPrimaryContainer,
+        tween(700), label = "Queue accent"
+    )
     val palette = remember(colors) { colors?.let { listOf(it.primary, it.secondary, it.tertiary) }.orEmpty() }
     val ambient=remember{`in`.synthora.musicbox.ui.components.AmbientBackdropState()}
     var sheetTop by remember{mutableFloatStateOf(0f)}
     Box(Modifier.fillMaxSize().testTag("Queue palette background").onGloballyPositioned{sheetTop=it.positionInRoot().y}) {
-    `in`.synthora.musicbox.ui.components.AnimatedAmbientBackdrop(palette, Modifier.matchParentSize(), baseColor = Color(0xFF101015),state=ambient)
+    if (dark) {
+        `in`.synthora.musicbox.ui.components.AnimatedAmbientBackdrop(palette, Modifier.matchParentSize(), baseColor = Color(0xFF101015),state=ambient)
+    } else {
+        Box(Modifier.matchParentSize().background(scheme.surface))
+    }
     Column(Modifier.fillMaxSize().stableNavigationBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("Queue", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color.White)
+                Text("Queue", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = scheme.onSurface)
                 Text("${rows.size} songs", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Box {
-                IconButton(onClick = { toolsOpen = true }) { Icon(Icons.Default.MoreVert, "Queue options", tint = Color.White) }
+                IconButton(onClick = { toolsOpen = true }) { Icon(Icons.Default.MoreVert, "Queue options", tint = scheme.onSurface) }
                 DropdownMenu(toolsOpen, { toolsOpen = false }) {
                     DropdownMenuItem(text = { Text("Shuffle upcoming") }, enabled = upcoming > 1, onClick = { toolsOpen = false; onShuffleUpcoming() })
                     DropdownMenuItem(text = { Text("Sort upcoming") }, enabled = upcoming > 1, onClick = { toolsOpen = false; onSortUpcoming() })
@@ -171,7 +179,7 @@ fun QueueBottomSheetContent(currentTrack: Track, queue: List<Track>, queueIndex:
                     DropdownMenuItem(text = { Text("Save queue to playlist") }, onClick = { toolsOpen = false; onSaveAsPlaylist() })
                 }
             }
-            if (showClose) IconButton(onClick = onClose) { Icon(Icons.Default.Close, "Close queue", tint = Color.White) }
+            if (showClose) IconButton(onClick = onClose) { Icon(Icons.Default.Close, "Close queue", tint = scheme.onSurface) }
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         if (uiState.isQueueOperationInProgress) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -256,8 +264,11 @@ fun QueueBottomSheetContent(currentTrack: Track, queue: List<Track>, queueIndex:
 private fun QueueWebRow(track: Track, number: Int, active: Boolean, playing: Boolean, lifted: Boolean, grip: Modifier, accent: Color,
     onPlay: () -> Unit, onLongClick: () -> Unit, onOptions: () -> Unit, options: @Composable BoxScope.() -> Unit) {
     // Keep titles readable even when a white cover makes the ambient field bright.
-    val rowColor by animateColorAsState(if (active) accent.copy(alpha = .16f)
-        .compositeOver(Color(0xFF101015).copy(alpha = .72f))
+    val dark = `in`.synthora.musicbox.ui.theme.isGlassDark()
+    val rowColor by animateColorAsState(if (active) {
+        if (dark) accent.copy(alpha = .16f).compositeOver(Color(0xFF101015).copy(alpha = .72f))
+        else MaterialTheme.colorScheme.primaryContainer
+    }
         else if (lifted) MaterialTheme.colorScheme.surfaceContainerHigh else Color.Transparent,
         tween(700), label = "Queue selected row")
     val divider = MaterialTheme.colorScheme.outlineVariant
@@ -277,7 +288,7 @@ private fun QueueWebRow(track: Track, number: Int, active: Boolean, playing: Boo
                     Modifier.fillMaxSize().testTag("Queue artwork ${track.uuid}"),videoId=track.ytVideoId)
             }
             if (active) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.5f)), contentAlignment = Alignment.Center) {
-                QueuePlayingBars(playing, accent, Modifier.size(24.dp).testTag("Queue playing bars"))
+                QueuePlayingBars(playing, if (dark) accent else Color.White, Modifier.size(24.dp).testTag("Queue playing bars"))
             }
         }
         Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
@@ -287,7 +298,7 @@ private fun QueueWebRow(track: Track, number: Int, active: Boolean, playing: Boo
         }
         if (track.durationSec > 0) Text("%d:%02d".format(track.durationSec / 60, track.durationSec % 60), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Box {
-            IconButton(onClick = onOptions, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.MoreVert, "Options for ${track.title}", tint = Color.White) }
+            IconButton(onClick = onOptions, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.MoreVert, "Options for ${track.title}", tint = MaterialTheme.colorScheme.onSurface) }
             options()
         }
         }

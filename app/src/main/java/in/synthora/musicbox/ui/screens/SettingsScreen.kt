@@ -24,6 +24,9 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -46,6 +49,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import `in`.synthora.musicbox.ui.components.GlassButton
 import `in`.synthora.musicbox.ui.components.GlassTopAppBar
 import `in`.synthora.musicbox.ui.theme.GlassCard
+import `in`.synthora.musicbox.ui.theme.AppThemeMode
 import `in`.synthora.musicbox.ui.theme.GlassPrefs
 import `in`.synthora.musicbox.utils.rememberJukeHaptics
 import `in`.synthora.musicbox.viewmodels.AccountViewModel
@@ -58,6 +62,8 @@ fun SettingsScreen(
     onNavigateBack: () -> Unit,
     onNavigateToPowerTools: () -> Unit,
     onNavigateToAccount: () -> Unit,
+    themeMode: AppThemeMode,
+    onThemeChange: (AppThemeMode) -> Unit,
     bottomPadding: androidx.compose.ui.unit.Dp = 0.dp,
     jam: `in`.synthora.musicbox.viewmodels.JamViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
 ) {
@@ -115,6 +121,23 @@ fun SettingsScreen(
             contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 24.dp + bottomPadding),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            item {
+                GlassCard(Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outlineVariant, RectangleShape)) {
+                    Column(Modifier.padding(16.dp)) {
+                        Text("Theme", fontWeight = FontWeight.SemiBold)
+                        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                            AppThemeMode.entries.forEachIndexed { index, mode ->
+                                SegmentedButton(
+                                    selected = themeMode == mode,
+                                    onClick = { haptic.click(); onThemeChange(mode) },
+                                    shape = SegmentedButtonDefaults.itemShape(index, AppThemeMode.entries.size),
+                                    icon = {}
+                                ) { Text(mode.label) }
+                            }
+                        }
+                    }
+                }
+            }
             item { GlassCard(Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outlineVariant, RectangleShape)) {
                 Column(Modifier.padding(16.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {

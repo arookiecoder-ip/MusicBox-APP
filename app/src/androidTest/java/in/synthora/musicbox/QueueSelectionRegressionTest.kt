@@ -7,6 +7,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.dp
@@ -35,6 +36,21 @@ import org.junit.Test
 class QueueSelectionRegressionTest {
     @get:Rule val compose = createComposeRule()
     private val songs = (0..2).map { Track("song$it", "Song $it", "Artist", durationSec=180, ytVideoId="video00000$it") }
+
+    @Test fun queueUsesALightSurfaceWithLightThemeText() {
+        var dark by mutableStateOf(false)
+        compose.setContent {
+            JUKETheme(darkTheme = dark) {
+                Surface(Modifier.fillMaxWidth().height(360.dp)) {
+                    QueueBottomSheetContent(songs[0], songs, 0, MusicUiState(), {}, { _, _ -> }, { _, _ -> }, {})
+                }
+            }
+        }
+        val queue = compose.onNodeWithTag("Queue palette background")
+        assertTrue(queue.captureToImage().toPixelMap()[2, 10].luminance() > .85f)
+        compose.runOnIdle { dark = true }
+        assertTrue(queue.captureToImage().toPixelMap()[2, 10].luminance() < .15f)
+    }
 
     @Test fun queueEntrySnapshotCannotAttachThePreviousAggregateTitleToTheNewSong() {
         InstrumentationRegistry.getInstrumentation().runOnMainSync {
@@ -330,6 +346,10 @@ class QueueSelectionRegressionTest {
                             `in`.synthora.musicbox.network.NetworkFeedback.refresh(context)
                             !`in`.synthora.musicbox.network.NetworkFeedback.online.value
                         }
+                        instrumentation.runOnMainSync { controller.play() }
+                        waitFor(songs[0].uuid, true)
+                        instrumentation.runOnMainSync { controller.pause() }
+                        waitFor(songs[0].uuid, false)
                         // A paused seek and a new subscriber must retain the real cursor
                         // without resuming audio or adding a paused/background timer.
                         val clockScope=CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate)
