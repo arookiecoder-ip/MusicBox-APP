@@ -113,12 +113,24 @@ class TabletRenderingRegressionTest {
 
     @Test fun playerFadeKeepsTheArtworkAndRevealsTheBackdropWithoutAnOffscreenLayer() {
         val bitmap = Bitmap.createBitmap(1000, 1000, Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.RED) }
-        compose.setContent { Box(Modifier.fillMaxSize().background(Color.Blue)) { FadedArtwork(bitmap, Modifier.fillMaxSize().testTag("faded-artwork")) } }
-        val image = compose.onNodeWithTag("faded-artwork").captureToImage().toPixelMap()
-        val top = image[image.width / 2, image.height / 4]
-        val bottom = image[image.width / 2, image.height - 2]
-        assertTrue("Top of cover stays opaque", top.red > .9f && top.blue < .1f)
-        assertTrue("Bottom reveals actual parent", bottom.blue > .9f && bottom.red < .1f)
+        var surface by mutableStateOf(Color(0xFFF2F2F7))
+        compose.setContent {
+            Box(Modifier.fillMaxSize().background(surface)) {
+                FadedArtwork(bitmap, Modifier.fillMaxSize().testTag("faded-artwork"))
+            }
+        }
+        for (themeSurface in listOf(Color(0xFFF2F2F7), Color(0xFF101015))) {
+            compose.runOnIdle { surface = themeSurface }
+            val image = compose.onNodeWithTag("faded-artwork").captureToImage().toPixelMap()
+            val x = image.width / 2
+            assertTrue("Top of cover stays opaque", image[x, image.height / 4].red > .9f &&
+                image[x, image.height / 4].blue < .1f)
+            val bottom = image[x, image.height - 2]
+            assertTrue("Bottom matches the player surface",
+                kotlin.math.abs(bottom.red - themeSurface.red) < .02f &&
+                kotlin.math.abs(bottom.green - themeSurface.green) < .02f &&
+                kotlin.math.abs(bottom.blue - themeSurface.blue) < .02f)
+        }
     }
 
     @Test fun compareLegacyOffscreenFadeAndSinglePassArtworkAtTabletSize() {

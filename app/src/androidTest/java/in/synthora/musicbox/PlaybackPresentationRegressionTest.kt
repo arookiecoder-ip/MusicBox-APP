@@ -57,7 +57,7 @@ class PlaybackPresentationRegressionTest {
         fun palette(color: Color) = ExtractedColors(primary = color, secondary = color, tertiary = color, background = color)
         var state by mutableStateOf(MusicUiState(currentTrack = songs[0], queue = songs, queueIndex = 0,
             extractedColors = palette(Color.Red)))
-        compose.setContent { JUKETheme { Surface(Modifier.fillMaxWidth().height(500.dp)) {
+        compose.setContent { JUKETheme(darkTheme = true) { Surface(Modifier.fillMaxWidth().height(500.dp)) {
             QueueBottomSheetContent(requireNotNull(state.currentTrack), songs, state.queueIndex, state,
                 {}, { _, _ -> }, { _, _ -> }, {})
         } } }
@@ -123,7 +123,7 @@ class PlaybackPresentationRegressionTest {
         val song = Track("white-song", "White song", "Artist", durationSec = 180)
         val white = ExtractedColors(primary = Color.White, secondary = Color.White,
             tertiary = Color.White, background = Color.White)
-        compose.setContent { JUKETheme { Surface(Modifier.fillMaxWidth().height(500.dp)) {
+        compose.setContent { JUKETheme(darkTheme = true) { Surface(Modifier.fillMaxWidth().height(500.dp)) {
             QueueBottomSheetContent(song, listOf(song), 0, MusicUiState(extractedColors = white),
                 {}, { _, _ -> }, { _, _ -> }, {})
         } } }
