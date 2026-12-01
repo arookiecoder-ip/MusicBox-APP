@@ -423,7 +423,11 @@ class EchoController(
         val intent = if (transport) ++transportIntent else transportIntent
         // Update before acquiring the lock: even three rapid taps must each
         // reverse the latest requested direction, not the last HTTP response.
-        if (transport) _state.update { it.copy(lyricsControlOffsetMs=if(it.sharedOutput.mode!="phone")-1500 else it.lyricsControlOffsetMs,playing = action == "play", positionMs = it.livePosition(), anchoredAt = SystemClock.elapsedRealtime()) }
+        if (transport) _state.update {
+            val now = SystemClock.elapsedRealtime()
+            it.copy(playing = action == "play", positionMs = it.livePosition(now),
+                anchoredAt = now, clockAdjustmentDurationMs = 0)
+        }
         transportLock.withLock {
             // Keep an in-flight Amazon request ordered, but drop obsolete queued taps.
             if (transport && intent != transportIntent) return@withLock
@@ -465,12 +469,11 @@ class EchoController(
     suspend fun seek(positionMs: Long, refreshAfter: Boolean = true, expectedPhoneToken: String? = null) {
         val serial = requireSerial()
         val previous = _state.value
-        previous.track?.uuid?.let{setLyricsControlOffset(it,-1500)}
         val position = positionMs.coerceIn(0, if (previous.durationMs > 0) (previous.durationMs - 1_000).coerceAtLeast(0) else Long.MAX_VALUE)
         val intent = ++seekIntent
         val now = SystemClock.elapsedRealtime()
         pendingSeek = EchoSeekPreview(previous, position, Long.MAX_VALUE)
-        _state.value = previous.copy(lyricsControlOffsetMs=if(previous.sharedOutput.mode!="phone")-1500 else previous.lyricsControlOffsetMs,positionMs = position, anchoredAt = now,
+        _state.value = previous.copy(positionMs = position, anchoredAt = now, clockAdjustmentDurationMs = 0,
             processing = previous.playing, confirmed = !previous.playing)
         transportLock.withLock {
             if (intent != seekIntent || serial != _serial.value) return@withLock
@@ -496,7 +499,8 @@ class EchoController(
                     if (unconfirmed) _state.update {
                         if (it.track?.ytVideoId == previous.track?.ytVideoId && it.index == previous.index)
                             it.copy(positionMs = previous.livePosition(), anchoredAt = SystemClock.elapsedRealtime(),
-                                playing = previous.playing, confirmed = previous.confirmed, processing = previous.processing)
+                                clockAdjustmentDurationMs = 0, playing = previous.playing,
+                                confirmed = previous.confirmed, processing = previous.processing)
                         else it
                     }
                 }
@@ -614,7 +618,8 @@ class EchoController(
         if(replace) {
             // An accepted trigger is pending, not proof the Echo is already audible.
             _state.update { it.copy(track=tracks[index],queue=tracks,index=index,positionMs=positionMs,
-                anchoredAt=SystemClock.elapsedRealtime(),playing=true,confirmed=false,processing=true) }
+                anchoredAt=SystemClock.elapsedRealtime(),clockAdjustmentDurationMs=0,
+                playing=true,confirmed=false,processing=true) }
             if(!reply.flag("alexa_scheduled")) command("play",refreshAfter=false)
         }
     }

@@ -29,7 +29,9 @@ data class EchoState(
     val sharedOutput: SharedPlaybackOutput = SharedPlaybackOutput(),
     val queueVersion: Long = -1,
     val lyricsControlOffsetMs:Long=0,
-    val playbackRevision: Long = -1
+    val playbackRevision: Long = -1,
+    val clockAdjustmentMs: Long = 0,
+    val clockAdjustmentDurationMs: Long = 0
 ) {
     /** Pause is not buffering, even while its acknowledgment is pending. */
     val loading: Boolean get() = (sharedOutput.mode == "phone" && processing && !confirmed) ||
@@ -38,7 +40,10 @@ data class EchoState(
     /** Live position: the server anchor plus the time since, while playing (like the web progress bar). */
     fun livePosition(now: Long = SystemClock.elapsedRealtime()): Long {
         val elapsed = if (playing && confirmed && !processing && !sharedOutput.handoffPending) (now - anchoredAt).coerceAtLeast(0) else 0
-        val position = positionMs + elapsed
+        val correction = if (clockAdjustmentDurationMs > 0) {
+            clockAdjustmentMs * elapsed.coerceAtMost(clockAdjustmentDurationMs) / clockAdjustmentDurationMs
+        } else 0
+        val position = (positionMs + elapsed + correction).coerceAtLeast(0)
         return if (durationMs > 0) position.coerceAtMost(durationMs) else position
     }
 }
@@ -86,6 +91,8 @@ internal fun parseEchoSnapshot(np: JsonObject, now: Long, previousVolume: Int?, 
         playing = np.flag("playing"),
         positionMs = np.number("position_ms").coerceAtLeast(0),
         anchoredAt = now,
+        clockAdjustmentMs = np.number("clock_adjustment_ms").coerceIn(-1200, 1200),
+        clockAdjustmentDurationMs = np.number("clock_adjustment_duration_ms").coerceIn(0, 4000),
         durationMs = np.number("duration_ms").takeIf { it > 0 }
             ?: (track?.durationSec?.times(1000L))?.takeIf { it > 0 }
             ?: previous?.takeIf { videoId.isNotBlank() && it.track?.ytVideoId == videoId }?.durationMs ?: 0,
@@ -105,7 +112,7 @@ internal fun EchoState.confirmedOnAlexa(videoId: String): Boolean = sharedOutput
 /** Presence confirms a close before the slower now-playing refresh arrives. */
 internal fun EchoState.withDisconnectedPhone(output: SharedPlaybackOutput, now: Long): EchoState =
     if (output.mode != "phone" || output.owner.isNotBlank()) this else copy(
-        positionMs = livePosition(now), anchoredAt = now, playing = false,
+        positionMs = livePosition(now), anchoredAt = now, playing = false, clockAdjustmentDurationMs = 0,
         confirmed = true, processing = false, sharedOutput = output)
 
 /** Keep the notification timeline bounded while retaining previous/next controls. */

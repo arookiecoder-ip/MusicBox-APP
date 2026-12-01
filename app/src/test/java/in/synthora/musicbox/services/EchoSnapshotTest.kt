@@ -6,6 +6,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class EchoSnapshotTest {
+    @Test fun receiverCorrectionConvergesSmoothlyAndFreezesWhenPaused() {
+        val state = EchoState(positionMs = 50000, anchoredAt = 1000, playing = true, confirmed = true,
+            clockAdjustmentMs = -800, clockAdjustmentDurationMs = 4000)
+        assertEquals(50000L, state.livePosition(1000))
+        assertEquals(51600L, state.livePosition(3000))
+        assertEquals(54200L, state.livePosition(6000))
+        assertEquals(50000L, state.copy(playing = false).livePosition(6000))
+    }
+
     @org.junit.Test fun transportConfirmationRequiresTheRequestedSettledAlexaState() {
         val ready = EchoState(playing = true, confirmed = true)
         org.junit.Assert.assertTrue(transportStateSettled(ready, true))
