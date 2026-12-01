@@ -92,7 +92,10 @@ class PlaybackPresentationRegressionTest {
         compose.onNodeWithTag("Queue row red-song").assertIsNotSelected()
     }
     @Test fun ordinaryQueueTitleHasContrastInLightMode() {
-        val songs = listOf(Track("selected", "Selected song", "Artist"), Track("up-next", "Next song", "Artist"))
+        val songs = listOf(
+            Track("selected", "Selected song", "Artist", durationSec = 180),
+            Track("up-next", "Next song", "Artist", durationSec = 180)
+        )
         val darkArtwork = ExtractedColors(
             primary = Color.Red, secondary = Color.Black, tertiary = Color.Blue, background = Color.Black
         )
