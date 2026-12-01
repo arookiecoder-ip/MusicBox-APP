@@ -12,6 +12,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 
@@ -34,8 +36,8 @@ internal fun fadedArtworkPaint(bitmap: Bitmap, width: Float, height: Float): Pai
     }
     val cover = BitmapShader(bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply { setLocalMatrix(matrix) }
     val mask = LinearGradient(0f, 0f, 0f, height.coerceAtLeast(1f),
-        intArrayOf(android.graphics.Color.WHITE, android.graphics.Color.WHITE, android.graphics.Color.TRANSPARENT),
-        floatArrayOf(0f, .48f, 1f), Shader.TileMode.CLAMP)
+        artworkFadeStops.map { (_, alpha) -> Color.White.copy(alpha = alpha).toArgb() }.toIntArray(),
+        artworkFadeStops.map { (offset, _) -> offset }.toFloatArray(), Shader.TileMode.CLAMP)
     return Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
         shader = ComposeShader(cover, mask, PorterDuff.Mode.DST_IN)
     }

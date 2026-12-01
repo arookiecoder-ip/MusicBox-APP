@@ -108,7 +108,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -419,31 +418,32 @@ fun PlayerScreen(
             ) {
                 val compact = maxHeight < 680.dp
                 `in`.synthora.musicbox.ui.components.player.ResponsivePlayerLayout(artwork = {
-                    JUKETheme(darkTheme = true) {
-                        Box(Modifier.fillMaxSize()) {
-                            ClockedPlayerArtwork(uiState, displayTrack, showLyrics, musicViewModel, tabletLandscape) { showLyrics = !showLyrics }
-                            Box(Modifier.align(Alignment.TopCenter).stableStatusBarsPadding().padding(horizontal = 20.dp)) {
-                                PlayerHeader(
-                                    onDismiss = onDismiss,
-                                    onShowSleepTimer = { showSleepTimerDialog = true },
-                                    onNavigateToAlbum = { currentTrack.albumId?.let(onNavigateToAlbum) },
-                                    onRefreshLyrics = { musicViewModel.refreshLyrics(currentTrack) },
-                                    onToggleRomanizedLyrics = { musicViewModel.toggleRomanizedLyrics() },
-                                    isRomanizedLyricsEnabled = romanizeLyrics,
-                                    showMenuOption = true,
-                                    isAlbumAvailable = currentTrack.albumId != null,
-                                    track = currentTrack,
-                                    onAddToPlaylist = { showAddToPlaylistDialog = currentTrack },
-                                    onToggleLyrics = { showLyrics = !showLyrics },
-                                    showLyrics = showLyrics,
-                                    audioLanguageAvailable = (availableAudioLanguages?.tracks?.size ?: 0) > 1,
-                                    onAudioLanguage = { showAudioLanguages = true }
-                                )
+                    Column(Modifier.fillMaxSize()) {
+                        Box(Modifier.weight(1f).fillMaxWidth()) {
+                            JUKETheme(darkTheme = true) {
+                                ClockedPlayerArtwork(uiState, displayTrack, showLyrics, musicViewModel, tabletLandscape) { showLyrics = !showLyrics }
+                                Box(Modifier.align(Alignment.TopCenter).stableStatusBarsPadding().padding(horizontal = 20.dp)) {
+                                    PlayerHeader(
+                                        onDismiss = onDismiss,
+                                        onShowSleepTimer = { showSleepTimerDialog = true },
+                                        onNavigateToAlbum = { currentTrack.albumId?.let(onNavigateToAlbum) },
+                                        onRefreshLyrics = { musicViewModel.refreshLyrics(currentTrack) },
+                                        onToggleRomanizedLyrics = { musicViewModel.toggleRomanizedLyrics() },
+                                        isRomanizedLyricsEnabled = romanizeLyrics,
+                                        showMenuOption = true,
+                                        isAlbumAvailable = currentTrack.albumId != null,
+                                        track = currentTrack,
+                                        onAddToPlaylist = { showAddToPlaylistDialog = currentTrack },
+                                        onToggleLyrics = { showLyrics = !showLyrics },
+                                        showLyrics = showLyrics,
+                                        audioLanguageAvailable = (availableAudioLanguages?.tracks?.size ?: 0) > 1,
+                                        onAudioLanguage = { showAudioLanguages = true }
+                                    )
+                                }
                             }
-                            if (!showLyrics) PlayerBannerMetadata(currentTrack, compact,
-                                onArtistClick = {
-                                    showArtists = true
-                                }, modifier = Modifier.align(Alignment.BottomStart))
+                        }
+                        if (!showLyrics) {
+                            PlayerBannerMetadata(currentTrack, compact, onArtistClick = { showArtists = true })
                         }
                     }
                 }, controls = {
@@ -879,15 +879,13 @@ internal fun PlayerAction(
     }
 }
 
-/** The title stays on the artwork, above its fade into the controls. */
+/** The track details share the controls surface so their contrast is independent of the cover. */
 @Composable
 internal fun PlayerBannerMetadata(track: Track, compact: Boolean, onArtistClick: () -> Unit, modifier: Modifier = Modifier) {
-    Column(modifier.fillMaxWidth().background(
-        Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .80f), Color.Black.copy(alpha = .86f))),
-    ).padding(start = 20.dp, end = 20.dp, top = 32.dp, bottom = 12.dp)) {
+    Column(modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 12.dp)) {
         Text(track.title, style = if (compact) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall,
             color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-        Text(track.artist, style = MaterialTheme.typography.bodyMedium, color = Color(0xFFE2E2E6),
+        Text(track.artist, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
             modifier = Modifier.fillMaxWidth().clickable(onClick = onArtistClick).padding(vertical = 4.dp))
     }
