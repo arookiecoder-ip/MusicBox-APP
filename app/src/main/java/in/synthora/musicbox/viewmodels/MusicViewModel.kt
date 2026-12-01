@@ -732,13 +732,21 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         // Lyrics for whatever is playing, on the phone or the Echo.
         viewModelScope.launch {
             var lyricsOutput: PlaybackOutput? = null
+            var checkedRecording: String? = null
             combine(uiState.map { it.currentTrack }.distinctUntilChanged(), _output,
                 `in`.synthora.musicbox.network.NetworkFeedback.online) { track,output,online -> Triple(track,output,online) }
                 .collect { (track,output,online) ->
-                    if(!online || lyricsOutput!=output) lyricsRefreshJobs.values.toList().forEach { it.cancel() }
+                    if (!online || lyricsOutput != output) {
+                        lyricsRefreshJobs.values.toList().forEach { it.cancel() }
+                        checkedRecording = null
+                    }
                     lyricsOutput=output
                     if(track!=null) lyricsRefreshJobs.filterKeys { it!=track.uuid }.values.toList().forEach { it.cancel() }
-                    if (online && track != null && track.title.isNotBlank() && track.title != "Loading…" && !`in`.synthora.musicbox.utils.hasTimedLyrics(track.syncedLyrics)) {
+                    val recording = track?.ytVideoId
+                    val checkExactTiming = recording != null && recording != checkedRecording
+                    if (online && track != null && track.title.isNotBlank() && track.title != "Loading…" &&
+                        (checkExactTiming || !`in`.synthora.musicbox.utils.hasTimedLyrics(track.syncedLyrics))) {
+                        checkedRecording = recording
                         refreshLyrics(track)
                     }
                 }

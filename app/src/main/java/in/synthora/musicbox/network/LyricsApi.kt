@@ -14,23 +14,42 @@ import io.ktor.http.ContentType
 import io.ktor.http.contentType
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 import `in`.synthora.musicbox.utils.hasTimedLyrics
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import org.json.JSONObject
 import kotlin.math.abs
 
 /**
- * Lyrics lookup: LRCLib first, then YouTube captions and YouTube Music lyrics for the track's
- * video id.
+ * Prefer timing for the selected video, then try LRCLib and YouTube captions.
  */
 internal const val LRCLIB_SEARCH_URL = "https://lrclib.net/api/search"
+private val youtubeVideoId = Regex("[A-Za-z0-9_-]{11}")
 internal fun lrclibSearchParameters(title:String, artist:String, album:String=""): Map<String,String> = buildMap {
     put("track_name",title)
     if(artist.isNotBlank()) put("artist_name",artist)
     if(album.isNotBlank()) put("album_name",album)
 }
+
+internal fun recordingLyricsAsLrc(payload: JsonObject): String? =
+    payload.array("lines").take(2000).mapNotNull { entry ->
+        val line = entry.objectOrEmpty()
+        val time = (line["start_ms"] as? JsonPrimitive)?.longOrNull
+            ?.takeIf { it in 0..43_200_000 } ?: return@mapNotNull null
+        val text = line.text("text").lineSequence().joinToString(" ") { it.trim() }.trim()
+        if (text.isBlank()) return@mapNotNull null
+        val seconds = (time / 1000 % 60).toString().padStart(2, '0')
+        val millis = (time % 1000).toString().padStart(3, '0')
+        "[${time / 60_000}:$seconds.$millis]$text"
+    }.joinToString("\n").takeIf { it.isNotBlank() }
+
+internal fun lyricsDurationMatchesRecording(candidate: Double, expected: Int?): Boolean =
+    expected == null || expected <= 0 || abs(candidate - expected) <= 3.0
 
 object LyricsApi {
 
@@ -95,6 +114,20 @@ object LyricsApi {
         ytVideoId: String? = null
     ): LRCLibResult? {
         return try {
+            if (ytVideoId != null && youtubeVideoId.matches(ytVideoId) && Backend.hasSession()) {
+                val exact = withTimeoutOrNull(6_000) {
+                    try {
+                        Backend.get("/api/track/$ytVideoId/lyrics").objectOrEmpty()
+                    } catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { null }
+                }
+                val timed = exact?.let(::recordingLyricsAsLrc)
+                if (timed != null) {
+                    return LRCLibResult(id = -1, name = title, trackName = title, artistName = artist,
+                        albumName = album, duration = (duration ?: 0).toDouble(), instrumental = false,
+                        plainLyrics = exact?.text("text")?.takeIf { it.isNotBlank() }, syncedLyrics = timed)
+                }
+            }
             // 1. Clean Title to remove (From ...) or (feat ...) metadata
             val cleanedTitle = cleanSongTitle(title,artist)
             Log.d(
@@ -123,8 +156,9 @@ object LyricsApi {
                         val score = validateLyricsMatch(result, title, artist, duration)
                         val durationDiff =
                             if (duration != null) abs(result.duration - duration) else Double.MAX_VALUE
-                        !result.syncedLyrics.isNullOrBlank()
-                        Triple(result, score, durationDiff)
+                        val matched = if (!lyricsDurationMatchesRecording(result.duration, duration))
+                            result.copy(syncedLyrics = null) else result
+                        Triple(matched, score, durationDiff)
                     }
                     .filter { it.second >= 2 && (duration == null || duration <= 0 || abs(it.first.duration-duration) <= maxOf(15.0,duration*.05)) } // Only consider results with some match
                     .sortedWith(
@@ -178,6 +212,10 @@ object LyricsApi {
                                     }
 
                                     titleMatch && durationMatch
+                                }
+                                .map { result ->
+                                    if (lyricsDurationMatchesRecording(result.duration, duration)) result
+                                    else result.copy(syncedLyrics = null)
                                 }
                                 .sortedWith(
                                     compareByDescending<LRCLibResult> { hasTimedLyrics(it.syncedLyrics) } // 1. Has Synced Lyrics
