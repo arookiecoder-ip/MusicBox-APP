@@ -91,6 +91,31 @@ class PlaybackPresentationRegressionTest {
         compose.onNodeWithTag("Queue row blue-song").assertIsSelected()
         compose.onNodeWithTag("Queue row red-song").assertIsNotSelected()
     }
+    @Test fun ordinaryQueueTitleHasContrastInLightMode() {
+        val songs = listOf(Track("selected", "Selected song", "Artist"), Track("up-next", "Next song", "Artist"))
+        val darkArtwork = ExtractedColors(
+            primary = Color.Red, secondary = Color.Black, tertiary = Color.Blue, background = Color.Black
+        )
+        compose.setContent {
+            JUKETheme(darkTheme = false) {
+                Surface(Modifier.fillMaxWidth().height(500.dp)) {
+                    QueueBottomSheetContent(
+                        songs[0], songs, 0, MusicUiState(extractedColors = darkArtwork),
+                        {}, { _, _ -> }, { _, _ -> }, {}
+                    )
+                }
+            }
+        }
+
+        val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+        compose.onNodeWithText("Next song")
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        val text = layouts.single().layoutInput.style.color.luminance()
+        val background = compose.onNodeWithTag("Queue row surface up-next", useUnmergedTree = true)
+            .captureToImage().toPixelMap()[15, 5].luminance()
+        assertTrue("Light-mode queue titles need at least 4.5:1 contrast", (background + .05f) / (text + .05f) >= 4.5f)
+    }
+
     @Test fun selectedQueueTitleRemainsReadableWithWhiteArtwork() {
         val song = Track("white-song", "White song", "Artist", durationSec = 180)
         val white = ExtractedColors(primary = Color.White, secondary = Color.White,

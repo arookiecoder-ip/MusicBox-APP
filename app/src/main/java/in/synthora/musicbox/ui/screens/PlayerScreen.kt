@@ -331,7 +331,7 @@ fun PlayerScreen(
     val displayTrack = if (romanizeLyrics) romanizedTrack ?: currentTrack else currentTrack
 
     val stableQueueTrack = remember(currentTrack) { currentTrack }
-    val queueDark = isGlassDark()
+    val darkPlayer = isGlassDark()
     val queueContent: @Composable () -> Unit = {
         val queuePresentation = remember(musicViewModel) {
             musicViewModel.uiState.map { Triple(it.queue, it.queueIndex, it.currentTrack) }.distinctUntilChanged()
@@ -400,12 +400,17 @@ fun PlayerScreen(
         dragHandle = null
     ) {
         `in`.synthora.musicbox.utils.ObserveWindowFrameTimings("player")
-        JUKETheme(darkTheme = true) {
         Box(modifier = Modifier.fillMaxSize().blackStatusBarOnScroll().graphicsLayer {
             translationY = (1f - entrance.value) * 48.dp.toPx()
         }) {
-            // Plain black backdrop; the artwork is the only color on the screen.
-            `in`.synthora.musicbox.ui.components.AnimatedAmbientBackdrop(uiState.extractedColors?.let { listOf(it.background,it.secondary,it.tertiary) }.orEmpty(), Modifier.fillMaxSize(), baseColor = GlassBackdrop.color(isGlassDark()))
+            if (darkPlayer) {
+                `in`.synthora.musicbox.ui.components.AnimatedAmbientBackdrop(
+                    uiState.extractedColors?.let { listOf(it.background, it.secondary, it.tertiary) }.orEmpty(),
+                    Modifier.fillMaxSize(), baseColor = GlassBackdrop.color(true)
+                )
+            } else {
+                Box(Modifier.matchParentSize().background(MaterialTheme.colorScheme.surface))
+            }
             // Content — fully responsive, adapts to screen height
             BoxWithConstraints(
                 modifier = Modifier
@@ -414,30 +419,32 @@ fun PlayerScreen(
             ) {
                 val compact = maxHeight < 680.dp
                 `in`.synthora.musicbox.ui.components.player.ResponsivePlayerLayout(artwork = {
-                    Box(Modifier.fillMaxSize()) {
-                        ClockedPlayerArtwork(uiState, displayTrack, showLyrics, musicViewModel, tabletLandscape) { showLyrics = !showLyrics }
-                        Box(Modifier.align(Alignment.TopCenter).stableStatusBarsPadding().padding(horizontal = 20.dp)) {
-                        PlayerHeader(
-                            onDismiss = onDismiss,
-                            onShowSleepTimer = { showSleepTimerDialog = true },
-                            onNavigateToAlbum = { currentTrack.albumId?.let(onNavigateToAlbum) },
-                            onRefreshLyrics = { musicViewModel.refreshLyrics(currentTrack) },
-                            onToggleRomanizedLyrics = { musicViewModel.toggleRomanizedLyrics() },
-                            isRomanizedLyricsEnabled = romanizeLyrics,
-                            showMenuOption = true,
-                            isAlbumAvailable = currentTrack.albumId != null,
-                            track = currentTrack,
-                            onAddToPlaylist = { showAddToPlaylistDialog = currentTrack },
-                            onToggleLyrics = { showLyrics = !showLyrics },
-                            showLyrics = showLyrics,
-                            audioLanguageAvailable = (availableAudioLanguages?.tracks?.size ?: 0) > 1,
-                            onAudioLanguage = { showAudioLanguages = true }
-                        )
+                    JUKETheme(darkTheme = true) {
+                        Box(Modifier.fillMaxSize()) {
+                            ClockedPlayerArtwork(uiState, displayTrack, showLyrics, musicViewModel, tabletLandscape) { showLyrics = !showLyrics }
+                            Box(Modifier.align(Alignment.TopCenter).stableStatusBarsPadding().padding(horizontal = 20.dp)) {
+                                PlayerHeader(
+                                    onDismiss = onDismiss,
+                                    onShowSleepTimer = { showSleepTimerDialog = true },
+                                    onNavigateToAlbum = { currentTrack.albumId?.let(onNavigateToAlbum) },
+                                    onRefreshLyrics = { musicViewModel.refreshLyrics(currentTrack) },
+                                    onToggleRomanizedLyrics = { musicViewModel.toggleRomanizedLyrics() },
+                                    isRomanizedLyricsEnabled = romanizeLyrics,
+                                    showMenuOption = true,
+                                    isAlbumAvailable = currentTrack.albumId != null,
+                                    track = currentTrack,
+                                    onAddToPlaylist = { showAddToPlaylistDialog = currentTrack },
+                                    onToggleLyrics = { showLyrics = !showLyrics },
+                                    showLyrics = showLyrics,
+                                    audioLanguageAvailable = (availableAudioLanguages?.tracks?.size ?: 0) > 1,
+                                    onAudioLanguage = { showAudioLanguages = true }
+                                )
+                            }
+                            if (!showLyrics) PlayerBannerMetadata(currentTrack, compact,
+                                onArtistClick = {
+                                    showArtists = true
+                                }, modifier = Modifier.align(Alignment.BottomStart))
                         }
-                        if (!showLyrics) PlayerBannerMetadata(currentTrack, compact,
-                            onArtistClick = {
-                                showArtists = true
-                            }, modifier = Modifier.align(Alignment.BottomStart))
                     }
                 }, controls = {
                     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
@@ -462,9 +469,8 @@ fun PlayerScreen(
                         else if (output == `in`.synthora.musicbox.viewmodels.PlaybackOutput.PHONE) PhoneVolumeRow()
                         Spacer(Modifier.height(8.dp))
                     }
-                }, queue = { JUKETheme(darkTheme = queueDark) { queueContent() } })
+                }, queue = queueContent)
             }
-        }
         }
     }
 
@@ -853,8 +859,11 @@ internal fun PlayerAction(
     jamActive: Boolean = false,
     onClick: () -> Unit
 ) {
-    val tint = if (jamActive) Color(0xFF66BB6A) else if (active) MaterialTheme.colorScheme.primary
-    else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f)
+    val tint = when {
+        jamActive -> if (isGlassDark()) Color(0xFF66BB6A) else Color(0xFF276B2D)
+        active -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f)
+    }
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
@@ -873,10 +882,12 @@ internal fun PlayerAction(
 /** The title stays on the artwork, above its fade into the controls. */
 @Composable
 internal fun PlayerBannerMetadata(track: Track, compact: Boolean, onArtistClick: () -> Unit, modifier: Modifier = Modifier) {
-    Column(modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp)) {
+    Column(modifier.fillMaxWidth().background(
+        Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .80f), Color.Black.copy(alpha = .86f))),
+    ).padding(start = 20.dp, end = 20.dp, top = 32.dp, bottom = 12.dp)) {
         Text(track.title, style = if (compact) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.Bold, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-        Text(track.artist, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        Text(track.artist, style = MaterialTheme.typography.bodyMedium, color = Color(0xFFE2E2E6),
             maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
             modifier = Modifier.fillMaxWidth().clickable(onClick = onArtistClick).padding(vertical = 4.dp))
     }

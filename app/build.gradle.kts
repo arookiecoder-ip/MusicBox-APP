@@ -19,8 +19,8 @@ android {
         applicationId = "in.synthora.musicbox"
         minSdk = 26
         targetSdk = 36
-        versionCode = 145
-        versionName = "2.5.27"
+        versionCode = 146
+        versionName = "2.5.28"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

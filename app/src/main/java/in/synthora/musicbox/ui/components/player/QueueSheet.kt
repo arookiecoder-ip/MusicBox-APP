@@ -233,7 +233,13 @@ fun QueueBottomSheetContent(currentTrack: Track, queue: List<Track>, queueIndex:
                     exit = androidx.compose.animation.shrinkVertically(animationSpec = androidx.compose.animation.core.tween(250), shrinkTowards = Alignment.Top)) {
                 `in`.synthora.musicbox.ui.components.SwipeToRemoveQueueRow(
                     enabled = editable && !active && !dragging,
-                    background={`in`.synthora.musicbox.ui.components.AmbientRowBackground(ambient,sheetTop)},
+                    background = {
+                        if (dark) {
+                            `in`.synthora.musicbox.ui.components.AmbientRowBackground(ambient, sheetTop)
+                        } else {
+                            Box(Modifier.fillMaxSize().background(scheme.surface))
+                        }
+                    },
                     onRemove = {
                         if (!hidden) {
                             hidden = true
