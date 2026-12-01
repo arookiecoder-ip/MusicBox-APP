@@ -11,7 +11,12 @@ mkdir -p "$sdk_cache"
 for extension in pom jar; do
   artifact="$sdk_name.$extension"
   for suffix in '' .sha512; do
-    curl --fail --location --retry 3 --retry-all-errors --output "$sdk_temp/$artifact$suffix" "https://repo.maven.apache.org/maven2/$sdk_path/$artifact$suffix"
+    relative="$sdk_path/$artifact$suffix"
+    if ! curl --fail --location --connect-timeout 10 --max-time 60 \
+        --output "$sdk_temp/$artifact$suffix" "https://repo.maven.apache.org/maven2/$relative"; then
+      curl --fail --location --connect-timeout 10 --max-time 60 \
+        --output "$sdk_temp/$artifact$suffix" "https://maven-central.storage-download.googleapis.com/maven2/$relative"
+    fi
   done
   digest=$(tr -d '[:space:]' < "$sdk_temp/$artifact.sha512")
   [[ "$digest" =~ ^[0-9a-fA-F]{128}$ ]]
