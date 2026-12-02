@@ -179,7 +179,6 @@ class EchoController(
     private val transportLock = Mutex()
     private var seekIntent = 0L
     private var pendingSeek: EchoSeekPreview? = null
-    private val volumeLock = Mutex()
     private var transportIntent = 0L
     private var transportConfirmationJob: Job? = null
     private var lastVolumeRefresh = 0L
@@ -200,8 +199,7 @@ class EchoController(
         return playIntentSeq
     }
 
-    // Volume slider: a drag is debounced, and server echoes are ignored for a grace window so
-    // a stale poll can't snap the slider back (same rules as the web remote).
+    // Keep the local volume preview while Amazon reports its previous value.
     private var volumeJob: Job? = null
     private var volumeGraceUntil = 0L
     private var volumeSeq = 0
@@ -426,7 +424,7 @@ class EchoController(
         if (transport) _state.update {
             val now = SystemClock.elapsedRealtime()
             it.copy(playing = action == "play", positionMs = it.livePosition(now),
-                anchoredAt = now, clockAdjustmentDurationMs = 0)
+                anchoredAt = now, clockAdjustmentDurationMs = 0, processing = true, confirmed = false)
         }
         transportLock.withLock {
             // Keep an in-flight Amazon request ordered, but drop obsolete queued taps.
@@ -455,7 +453,12 @@ class EchoController(
                     }
                 })
             } catch (e: Exception) {
-                if (transport && intent == transportIntent) _state.value = previous
+                if (transport && intent == transportIntent) {
+                    _state.update { current ->
+                        if (transportStateSettled(current, action == "play")) current
+                        else previous.copy(volume = current.volume)
+                    }
+                }
                 throw e
             } finally {
                 if (refreshAfter && (!transport || intent == transportIntent)) {
@@ -511,33 +514,43 @@ class EchoController(
         }
     }
 
-    /** Volume slider: shows the value at once, sends the last value of a drag after 220 ms. */
+    /** Send the first change immediately and keep only the latest pending value. */
     fun setVolume(volume: Int) {
-        val value = volume.coerceIn(0, 100)
         val serial = _serial.value.ifBlank { return }
-        val seq = ++volumeSeq
+        val target = volume.coerceIn(0, 100)
+        val sending = volumeJob?.isActive == true
+        if (sending && _state.value.volume == target) return
+        volumeSeq++
         volumeGraceUntil = Long.MAX_VALUE
-        _state.update { it.copy(volume = value) }
-        // Do not cancel an HTTP request already dispatched: order it before the next value.
+        _state.update { it.copy(volume = target) }
+        if (sending) return
+
         volumeJob = scope.launch {
-            delay(120)
-            volumeLock.withLock {
-                if (seq != volumeSeq || _serial.value != serial || prefs.getString("playback_output", "PHONE") != "ALEXA") return@withLock
+            while (_serial.value == serial && prefs.getString("playback_output", "PHONE") == "ALEXA") {
+                val seq = volumeSeq
+                val value = _state.value.volume ?: break
                 try {
-                    send("/alexa/command/", buildJsonObject {
+                    write("/alexa/command/", buildJsonObject {
                         put("serial", serial); put("action", "volume"); put("value", value)
                     })
-                    if (seq == volumeSeq) volumeGraceUntil = SystemClock.elapsedRealtime() + VOLUME_GRACE_MS
+                    if (seq == volumeSeq) {
+                        volumeGraceUntil = SystemClock.elapsedRealtime() + VOLUME_GRACE_MS
+                        return@launch
+                    }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    if (seq != volumeSeq || serial != _serial.value) return@withLock
-                    volumeGraceUntil = 0
-                    onError(e.message ?: "Couldn't change the volume")
-                    lastVolumeRefresh = 0
-                    safely { refresh(force = true) }
+                    if (_serial.value != serial) return@launch
+                    if (seq == volumeSeq) {
+                        volumeGraceUntil = 0
+                        onError(e.message ?: "Couldn't change the volume")
+                        lastVolumeRefresh = 0
+                        scope.launch { safely { refresh(force = true) } }
+                        return@launch
+                    }
                 }
             }
+            if (_serial.value == serial) volumeGraceUntil = 0
         }
     }
 

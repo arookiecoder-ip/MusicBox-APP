@@ -749,7 +749,7 @@ fun SleepTimerDialog(
     )
 }
 
-/** Echo volume slider; drags are sent to the Echo a moment after you pause (the controller debounces). */
+/** Echo volume slider with immediate local feedback. */
 @Composable
 internal fun EchoVolumeRow(volume: Int?, enabled: Boolean = true, onVolumeChange: (Int) -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

@@ -113,6 +113,37 @@ class EchoControllerLifecycleTest {
         assertEquals("stale response must not launch volume or account reads", 1, reads)
         controller.clear()
     }
+    @Test fun volumeSendsImmediatelyAndCoalescesChangesWhileARequestIsInFlight() = runBlocking {
+        val prefs = RuntimeEnvironment.getApplication().getSharedPreferences("echo-volume", Context.MODE_PRIVATE)
+        prefs.edit().clear().putString("echo_serial", "device").putString("playback_output", "ALEXA").commit()
+        val release = CompletableDeferred<Unit>()
+        val writes = mutableListOf<Int>()
+        val controller = EchoController(this, prefs, { fail(it) }, {},
+            read = { _, _ -> error("unexpected read") }, write = { path, body ->
+                assertEquals("/alexa/command/", path)
+                assertEquals("volume", body.getValue("action").jsonPrimitive.content)
+                writes += body.getValue("value").jsonPrimitive.int
+                if (writes.size == 1) release.await()
+                buildJsonObject {}
+            })
+        try {
+            controller.setVolume(20)
+            yield()
+            assertEquals(listOf(20), writes)
+            controller.setVolume(35)
+            controller.setVolume(50)
+            assertEquals(50, controller.state.value.volume)
+            yield()
+            assertEquals(listOf(20), writes)
+            release.complete(Unit)
+            yield()
+            assertEquals(listOf(20, 50), writes)
+        } finally {
+            release.complete(Unit)
+            controller.clear()
+        }
+    }
+
     @Test fun seekPreviewIsImmediateAndQueuedScrubsOnlySendTheLatestIntent() = runBlocking {
         val prefs = RuntimeEnvironment.getApplication().getSharedPreferences("coalesced-seek", Context.MODE_PRIVATE)
         prefs.edit().clear().putString("echo_serial", "device").commit()
