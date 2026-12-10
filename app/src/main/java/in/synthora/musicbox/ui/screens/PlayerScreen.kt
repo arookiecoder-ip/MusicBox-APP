@@ -421,7 +421,7 @@ fun PlayerScreen(
                     Column(Modifier.fillMaxSize()) {
                         Box(Modifier.weight(1f).fillMaxWidth()) {
                             JUKETheme(darkTheme = true) {
-                                ClockedPlayerArtwork(uiState, displayTrack, showLyrics, musicViewModel, tabletLandscape) { showLyrics = !showLyrics }
+                                ClockedPlayerArtwork(displayTrack, showLyrics, musicViewModel, tabletLandscape) { showLyrics = !showLyrics }
                                 Box(Modifier.align(Alignment.TopCenter).stableStatusBarsPadding().padding(horizontal = 20.dp)) {
                                     PlayerHeader(
                                         onDismiss = onDismiss,
@@ -893,15 +893,23 @@ internal fun PlayerBannerMetadata(track: Track, compact: Boolean, onArtistClick:
 
 /** Playback clocks redraw lyrics/progress, never the whole tablet player and queue. */
 @Composable
-private fun ClockedPlayerArtwork(state: MusicUiState, track: Track, lyrics: Boolean,
+private fun ClockedPlayerArtwork(track: Track, lyrics: Boolean,
     music: MusicViewModel, tablet: Boolean, toggleLyrics: () -> Unit) {
     val queuePresentation = remember(music) {
         music.uiState.map { it.queue to it.queueIndex }.distinctUntilChanged()
     }
     val queue by queuePresentation.collectAsStateWithLifecycle(
         initialValue = remember(music) { music.uiState.value.let { it.queue to it.queueIndex } })
+    val position = if (lyrics && !track.syncedLyrics.isNullOrBlank()) {
+        DisposableEffect(music) {
+            music.setTimedLyricsVisible(true)
+            onDispose { music.setTimedLyricsVisible(false) }
+        }
+        val progress by music.playbackProgress.collectAsStateWithLifecycle()
+        music.visiblePlaybackProgress(progress).positionMs
+    } else 0L
     PlayerArtwork(queue = queue.first, queueIndex = queue.second, currentTrack = track,
-        currentPosition = state.position, showLyrics = lyrics, musicViewModel = music,
+        currentPosition = position, showLyrics = lyrics, musicViewModel = music,
         isTablet = tablet, onToggleLyrics = toggleLyrics)
 }
 

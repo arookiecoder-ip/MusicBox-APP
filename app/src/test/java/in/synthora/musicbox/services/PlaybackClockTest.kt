@@ -68,6 +68,22 @@ class PlaybackClockTest {
         advanceTimeBy(3_000); runCurrent(); assertEquals(2, reads)
         observer.cancel()
     }
+    @Test fun timedLyricsUseTheLiveCursorBetweenProgressBarSamples() = runTest {
+        val source = MutableStateFlow(state().copy(timedLyricsVisible = true))
+        val clock = playbackClock(backgroundScope, source, { PlaybackProgress(testScheduler.currentTime, it.duration) })
+        val observer = backgroundScope.launch { clock.collect {} }
+        runCurrent()
+        advanceTimeBy(50); runCurrent()
+        assertEquals(50L, clock.value.positionMs)
+        source.value = source.value.copy(timedLyricsVisible = false)
+        runCurrent()
+        advanceTimeBy(50); runCurrent()
+        assertEquals(50L, clock.value.positionMs)
+        advanceTimeBy(250); runCurrent()
+        assertEquals(350L, clock.value.positionMs)
+        observer.cancel()
+    }
+
     @Test fun boundsDoNotFabricateDurationOrNegativePositions() {
         assertEquals(PlaybackProgress(100, 100), PlaybackProgress(200, 100).bounded())
         assertEquals(PlaybackProgress(0, 0), PlaybackProgress(-1, -1).bounded())

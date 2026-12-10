@@ -2715,11 +2715,16 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         if (progress.trackId == uiState.value.currentTrack?.uuid && progress.output == _output.value.name) progress
         else currentPlaybackProgress()
 
+    private val timedLyricsVisible = MutableStateFlow(false)
+    internal fun setTimedLyricsVisible(visible: Boolean) {
+        timedLyricsVisible.value = visible
+    }
+
     val playbackProgress = `in`.synthora.musicbox.services.playbackClock(viewModelScope,
-        combine(uiState, _output, playbackManager.cursorRevision) { state, output, revision ->
+        combine(uiState, _output, playbackManager.cursorRevision, timedLyricsVisible) { state, output, revision, lyricsVisible ->
             `in`.synthora.musicbox.services.PlaybackClockState(state.currentTrack?.uuid, output.name,
                 state.isPlaying, state.isLoading, state.position, state.duration,
-                if (output == PlaybackOutput.PHONE) revision else 0)
+                if (output == PlaybackOutput.PHONE) revision else 0, lyricsVisible)
         }, read = { currentPlaybackProgress() })
 
     /** Echo volume (0–100), shown by the player's volume slider. */

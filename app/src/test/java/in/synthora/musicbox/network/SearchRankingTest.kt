@@ -43,6 +43,26 @@ class SearchRankingTest {
         })
         assertEquals(video, audioSearchHero(listOf(video), listOf(other)))
     }
+    @Test fun missingOrPartialArtistNameCannotReplaceAVideo() {
+        val video = item("video", "Go - Official Music Video", "video")
+        for (artist in listOf("", "Singers")) {
+            val candidate = BrowseParser.item(buildJsonObject {
+                put("videoId", "audio"); put("title", "Go"); put("artist", artist); put("resultType", "song")
+            })
+            assertEquals(video, audioSearchHero(listOf(video), listOf(candidate)))
+        }
+        assertEquals(item("audio", "Go", "song"),
+            audioSearchHero(listOf(video), listOf(item("audio", "Go", "song"))))
+    }
+
+    @Test fun sameRecordingIdCanSupplyAudioEvenWhenCreditsAreMissing() {
+        val video = item("same", "Go (Official Video)", "video")
+        val audio = BrowseParser.item(buildJsonObject {
+            put("videoId", "same"); put("title", "Go"); put("resultType", "song")
+        })
+        assertEquals(audio, audioSearchHero(listOf(video), listOf(audio)))
+    }
+
     @Test fun audioHeroAcceptsSharedArtistCredits() {
         val video = item("video", "Go (Official Video)", "video")
         val song = BrowseParser.item(buildJsonObject {

@@ -1,5 +1,7 @@
 package `in`.synthora.musicbox.network
 
+import kotlinx.serialization.json.JsonObject
+
 /** Match the mobile website: a song/audio upload takes precedence over a music video hero. */
 fun isAudioSearchItem(item: BrowseItem): Boolean {
     if (item.kind != "track") return false
@@ -13,13 +15,33 @@ fun audioSearchHero(all: List<BrowseItem>, songs: List<BrowseItem>): BrowseItem?
     val top = all.firstOrNull { it.raw.text("category").equals("Top result", true) && it.id.isNotBlank() }
         ?: all.firstOrNull { it.id.isNotBlank() } ?: songs.firstOrNull()
     if (top == null || top.kind != "track" || isAudioSearchItem(top)) return top
-    fun normalize(value: String) = value.lowercase().replace(Regex("[\\(\\[]\\s*(?:official(?: music)?(?: video| audio)?|lyrics?|hd|4k)\\s*[\\)\\]]", RegexOption.IGNORE_CASE), "")
-        .replace(Regex("[^\\p{L}\\p{N} ]"), " ").replace(Regex("\\s+"), " ").trim()
-    val audio = (songs + all).filter(::isAudioSearchItem).distinctBy { it.videoId }
-    return audio.firstOrNull { normalize(it.title) == normalize(top.title) &&
-        (top.subtitle.isBlank() || it.subtitle.isBlank() || normalize(it.subtitle) == normalize(top.subtitle) ||
-            (normalize(it.subtitle).isNotBlank() && (normalize(top.subtitle).contains(normalize(it.subtitle)) || normalize(it.subtitle).contains(normalize(top.subtitle))))) }
+    val title = recordingTitle(top.title)
+    val credits = searchCredits(top)
+    val audio = (songs + all).filter { it.videoId.isNotBlank() && isAudioSearchItem(it) }
+    return audio.firstOrNull { it.videoId == top.videoId }
+        ?: audio.firstOrNull { title.isNotEmpty() && recordingTitle(it.title) == title &&
+            searchCredits(it).any(credits::contains) }
         ?: top
+}
+
+private val releaseSuffix = Regex(
+    """\s*(?:[\[(]\s*(?:from\s+[^)\]]+|official(?:\s+(?:music\s+)?(?:video|audio))?|lyric(?:s|\s+video)?|hd|4k)\s*[)\]]|(?:\s+|\s*[-|]\s*)(?:official\s+(?:music\s+)?(?:video|audio)|lyric\s+video))\s*$""",
+    RegexOption.IGNORE_CASE
+)
+
+private fun recordingTitle(value: String): String {
+    var title = value
+    while (true) {
+        val trimmed = releaseSuffix.replace(title, "")
+        if (trimmed == title || trimmed.isBlank()) return searchText(title)
+        title = trimmed
+    }
+}
+
+private fun searchCredits(item: BrowseItem): Set<String> {
+    val structured = item.raw.array("artists").mapNotNull { (it as? JsonObject)?.text("name") }.filter(String::isNotBlank)
+    val credits = structured.ifEmpty { listOf(item.subtitle) + item.subtitle.split(" and ") }
+    return credits.map(::searchText).filter(String::isNotBlank).toSet()
 }
 
 /** Song shelves must survive servers that only return tracks in the mixed result array. */
@@ -39,7 +61,7 @@ private fun searchText(value: String): String = java.text.Normalizer.normalize(v
 private fun searchMatch(item: BrowseItem, query: String): Int {
     val q=searchText(query)
     if(q.isBlank()) return 0
-    val title=searchText(item.title)
+    val title=if (item.kind == "track") recordingTitle(item.title) else searchText(item.title)
     val artist=searchText(item.subtitle)
     val words=("$title $artist").split(" ").toSet()
     val compactQuery = q.replace(" ", "")

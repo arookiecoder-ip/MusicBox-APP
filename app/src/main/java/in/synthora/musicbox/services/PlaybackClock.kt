@@ -13,7 +13,8 @@ data class PlaybackProgress(val positionMs: Long = 0, val durationMs: Long = 0,
         durationMs = durationMs.coerceAtLeast(0))
 }
 internal data class PlaybackClockState(val trackId: String?, val output: String, val playing: Boolean,
-    val loading: Boolean, val anchor: Long, val duration: Long, val revision: Long = 0)
+    val loading: Boolean, val anchor: Long, val duration: Long, val revision: Long = 0,
+    val timedLyricsVisible: Boolean = false)
 
 /** All visible progress/lyric consumers share one clock; no subscribers means no wakeups. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -22,7 +23,7 @@ internal fun playbackClock(scope: CoroutineScope, source: Flow<PlaybackClockStat
     source.distinctUntilChanged().flatMapLatest { state -> flow {
         emit(read(state).bounded().copy(trackId = state.trackId, output = state.output))
         while (state.trackId != null && (state.playing || state.loading)) {
-            delay(intervalMs)
+            delay(if (state.timedLyricsVisible) 50 else intervalMs)
             emit(read(state).bounded().copy(trackId = state.trackId, output = state.output))
         }
     } }.distinctUntilChanged().stateIn(scope, SharingStarted.WhileSubscribed(0), PlaybackProgress())
