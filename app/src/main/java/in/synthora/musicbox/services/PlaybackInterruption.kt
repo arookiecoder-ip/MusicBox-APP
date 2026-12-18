@@ -39,19 +39,30 @@ internal fun retainRecoveryNotification(phoneOutput: Boolean, alreadyForeground:
     handingOff: Boolean, callPending: Boolean = false): Boolean = phoneOutput && alreadyForeground && !playing && !handingOff &&
     (leasePending || networkPending || streamPending || callPending)
 
-/** A hung buffering loader is different from silence in real, advancing playback. */
-internal class BufferingStall(private val timeoutMs: Long = 30_000) {
+/** Buffer growth counts as progress only while waiting for the loader.
+ * Once playing, the renderer clock must advance even if the network keeps filling the buffer.
+ */
+internal class PlaybackStall(private val timeoutMs: Long = 30_000) {
     private var mediaId: String? = null
     private var since: Long? = null
     private var position = 0L
     private var buffered = 0L
+    private var wasPlaying = false
+
+    fun reset() {
+        mediaId = null
+        since = null
+    }
+
     fun shouldRecover(id: String?, buffering: Boolean, wantsPlayback: Boolean, permitted: Boolean,
-        now: Long, positionMs: Long, bufferedMs: Long): Boolean {
-        if (id == null || !buffering || !wantsPlayback || !permitted) {
-            mediaId = null; since = null
+        now: Long, positionMs: Long, bufferedMs: Long, isPlaying: Boolean = false): Boolean {
+        if (id == null || (!buffering && !isPlaying) || !wantsPlayback || !permitted) {
+            reset()
             return false
         }
-        if (mediaId != id || positionMs != position || bufferedMs > buffered || since == null) {
+        if (mediaId != id || wasPlaying != isPlaying || positionMs != position ||
+            (!isPlaying && bufferedMs > buffered) || since == null) {
+            wasPlaying = isPlaying
             mediaId = id; since = now; position = positionMs; buffered = bufferedMs
             return false
         }

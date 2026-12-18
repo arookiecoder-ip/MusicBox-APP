@@ -325,7 +325,7 @@ class PlaybackService : MediaLibraryService() {
     private val offlineReconciliation = OfflineReconciliationWindow()
     private var pausingForLease = false
     private val streamRetry = BackgroundRetry()
-    private val bufferingStall = BufferingStall()
+    private val playbackStall = PlaybackStall()
     private var backgroundMaintenance: Job? = null
 
     private fun currentStreamFullyCached(): Boolean {
@@ -1263,6 +1263,7 @@ class PlaybackService : MediaLibraryService() {
 
     private val playerListener = object : Player.Listener {
         override fun onPlaybackStateChanged(playbackState: Int) {
+            playbackStall.reset()
             recordPlaybackEvent("state")
             when (playbackState) {
                 Player.STATE_ENDED -> { Log.d(TAG, "Playback ended"); maybeExtendPhoneQueue() }
@@ -1407,6 +1408,7 @@ class PlaybackService : MediaLibraryService() {
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            playbackStall.reset()
             Log.d(TAG, "Is playing: $isPlaying")
             if (isPlaying) {
                 recoveryShouldResume = false
@@ -1425,6 +1427,7 @@ class PlaybackService : MediaLibraryService() {
             newPosition: Player.PositionInfo,
             reason: Int
         ) {
+            playbackStall.reset()
             Log.d(TAG, "Playback position changed: reason=$reason; old=${oldPosition.positionMs}; new=${newPosition.positionMs}")
             // Seek or track change: the sleeping progress check was timed for the old position.
             if (player.isPlaying) {
@@ -1593,21 +1596,37 @@ class PlaybackService : MediaLibraryService() {
                 delay(5_000)
                 try {
                     if (player.isPlaying) saveResumptionState()
-                    if (`in`.synthora.musicbox.viewmodels.JamSession.active) {updatePreloader();continue}
+                    if (`in`.synthora.musicbox.viewmodels.JamSession.active) {
+                        playbackStall.reset()
+                        updatePreloader()
+                        continue
+                    }
                     if (resumeCommands.wantsPlay && player.playWhenReady && PhonePlaybackOwnership.token.isBlank() &&
                         `in`.synthora.musicbox.network.NetworkFeedback.online.value) resumeFromSession(explicit=false)
                     publishResumedQueue()
                     updatePreloader() // Retry failed warming even without a new UI/player event.
                     recoverAfterLeaseRenewal()
                     recoverAfterNetworkReconnect()
-                    if (bufferingStall.shouldRecover(player.currentMediaItem?.mediaId,
+                    val playing = player.isPlaying
+                    if (playbackStall.shouldRecover(player.currentMediaItem?.mediaId,
                             player.playbackState == Player.STATE_BUFFERING, player.playWhenReady,
-                            outputPrefs.getString("playback_output", "PHONE") == "PHONE" &&
+                            player.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE &&
+                                outputPrefs.getString("playback_output", "PHONE") == "PHONE" &&
                                 PhonePlaybackOwnership.permitsPlayback() && !PhonePlaybackOwnership.localHandoff &&
+                                !PhonePlaybackOwnership.preparingSong && streamRecoveryJob?.isActive != true &&
                                 `in`.synthora.musicbox.network.NetworkFeedback.online.value && !callBlocksPlayback(),
-                            android.os.SystemClock.elapsedRealtime(), player.currentPosition, player.bufferedPosition)) {
-                        Log.w(TAG, "Buffering stalled without progress; reopening the current stream")
-                        recoverCurrentStream(manual = true)
+                            android.os.SystemClock.elapsedRealtime(), player.currentPosition, player.bufferedPosition,
+                            isPlaying = playing)) {
+                        recordPlaybackEvent("stall")
+                        if (playing) {
+                            // Recreate the renderer without changing the queue, position or play intent.
+                            Log.w(TAG, "Playback clock stalled; preparing the current item again")
+                            player.stop()
+                            player.prepare()
+                        } else {
+                            Log.w(TAG, "Buffering stalled without progress; reopening the current stream")
+                            recoverCurrentStream(manual = true)
+                        }
                     }
                     if (recoveryShouldResume && player.playerError != null &&
                         `in`.synthora.musicbox.network.NetworkFeedback.online.value &&

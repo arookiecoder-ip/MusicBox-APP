@@ -283,7 +283,7 @@ class BackgroundPlaybackRecoveryTest {
         assertFalse(deferDeviceCommand(false, false, true))
     }
     @Test fun bufferingWithoutProgressRecoversButAdvancingBufferDoesNot() {
-        val stall = BufferingStall()
+        val stall = PlaybackStall()
         assertFalse(stall.shouldRecover("song", true, true, true, 0, 4000, 4000))
         assertFalse(stall.shouldRecover("song", true, true, true, 29999, 4000, 4000))
         assertTrue(stall.shouldRecover("song", true, true, true, 30000, 4000, 4000))
@@ -291,13 +291,38 @@ class BackgroundPlaybackRecoveryTest {
         assertFalse(stall.shouldRecover("song", true, true, true, 59000, 4000, 6000))
         assertFalse(stall.shouldRecover("song", true, true, true, 60000, 4000, 6000))
     }
-    @Test fun stallDetectionNeverRestartsPausedPlayingOrUnownedAudio() {
+    @Test fun frozenPlaybackClockRecoversEvenWhenTheBufferGrows() {
+        val stall = PlaybackStall()
+        fun sample(now: Long, position: Long) = stall.shouldRecover(
+            "song", false, true, true, now, position, 5000 + now, isPlaying = true)
+        assertFalse(sample(0, 0))
+        assertFalse(sample(25000, 25000))
+        assertFalse(sample(54999, 25000))
+        assertTrue(sample(55000, 25000))
+        assertFalse(sample(60000, 25000))
+        assertFalse(sample(85000, 26000))
+    }
+
+    @Test fun changingStateOrLosingEligibilityStartsANewStallWindow() {
+        val stall = PlaybackStall()
+        fun sample(now: Long, allowed: Boolean = true) = stall.shouldRecover(
+            "song", false, true, allowed, now, 0, 5000, isPlaying = true)
+        assertFalse(stall.shouldRecover("song", true, true, true, 0, 0, 5000))
+        assertFalse(sample(30000))
+        assertFalse(sample(60000, allowed = false))
+        assertFalse(sample(90000))
+        stall.reset()
+        assertFalse(sample(120000))
+        assertTrue(sample(150000))
+    }
+
+    @Test fun stallDetectionNeverRestartsPausedSuppressedOrUnownedAudio() {
         for (flags in listOf(Triple(false, true, true), Triple(true, false, true), Triple(true, true, false))) {
-            val stall = BufferingStall()
+            val stall = PlaybackStall()
             assertFalse(stall.shouldRecover("song", flags.first, flags.second, flags.third, 0, 0, 0))
             assertFalse(stall.shouldRecover("song", flags.first, flags.second, flags.third, 60000, 0, 0))
         }
-        val changed = BufferingStall()
+        val changed = PlaybackStall()
         changed.shouldRecover("song", true, true, true, 0, 0, 0)
         assertFalse(changed.shouldRecover("new-song", true, true, true, 60000, 0, 0))
     }
