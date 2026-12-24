@@ -1,83 +1,39 @@
 package `in`.synthora.musicbox.network
 
-import io.ktor.http.HttpMethod
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.*
 import org.junit.Test
 
 class DownloadCookiesTest {
-    private val row = ".youtube.com\tTRUE\t/\tTRUE\t2000000000\tTEST\tvalue"
-    private val export = "# Netscape HTTP Cookie File\n$row"
-    @Test fun manualCheckAlwaysForcesAudioProbe() = runBlocking {
-        val api = DownloadCookies { method, body, force ->
-            assertEquals(HttpMethod.Get, method); assertNull(body); assertTrue(force)
-            Json.parseToJsonElement("""{"valid":false,"message":"Audio download failed"}""")
-        }
+    @Test fun statusProbePreservesFailureMessage() = runBlocking {
+        val api = DownloadCookies { Json.parseToJsonElement("""{"valid":false,"message":"Audio download failed"}""") }
         val result = api.check()
-        assertFalse(result.valid); assertEquals("Audio download failed", result.message)
+        assertFalse(result.valid)
+        assertEquals("Audio download failed", result.message)
     }
 
-    @Test fun successfulSaveRequiresBothDownloadAndPromotion() = runBlocking {
-        val api = DownloadCookies { method, body, force ->
-            assertEquals(HttpMethod.Post, method); assertFalse(force)
-            assertEquals(export, body!!["cookies"]!!.jsonPrimitive.content)
-            Json.parseToJsonElement("""{"success":true,"valid":true,"message":"Audio passed"}""")
-        }
-        assertTrue(api.replace(export).valid)
+    @Test fun nonRetryableStatusIsReportedImmediately() = runBlocking {
+        var calls = 0
+        val api = DownloadCookies { calls++; throw BackendHttpException(403, "Admin only") }
+        try { api.check(); fail("Rejection was swallowed") }
+        catch (e: BackendHttpException) { assertEquals(403, e.statusCode) }
+        assertEquals(1, calls)
     }
 
-    @Test fun failedProbeCannotBeReportedAsSaved() = runBlocking {
-        for (reply in listOf("""{"success":true,"valid":false}""", """{"valid":true}""")) {
-            val api = DownloadCookies { _, _, _ -> Json.parseToJsonElement(reply) }
-            try { api.replace(export); fail("Failed probe was accepted") }
-            catch (e: IllegalStateException) { assertTrue(e.message!!.contains("Existing cookies were kept")) }
-        }
+    @Test fun repeatedBusyStatusHasABoundedRetryBudget() = kotlinx.coroutines.test.runTest {
+        var calls = 0
+        val api = DownloadCookies { calls++; throw BackendHttpException(429, "Busy") }
+        try { api.check(); fail("Busy response was swallowed") }
+        catch (e: BackendHttpException) { assertEquals(429, e.statusCode) }
+        assertEquals(4, calls)
     }
 
-    @Test fun blankAndOversizedUtf8ExportsAreRejectedWithoutRequest() = runBlocking {
-        val api = DownloadCookies { _, _, _ -> error("Should not send") }
-        for (export in listOf("  ", "é".repeat(65537))) {
-            try { api.replace(export); fail("Invalid export sent") }
-            catch (_: IllegalArgumentException) { }
-        }
-    }
-
-    @Test fun serverRejectionReachesCallerForRetry() = runBlocking {
-        val api = DownloadCookies { _, _, _ -> throw BackendHttpException(422, "Audio download failed") }
-        try { api.replace(export); fail("Rejection was swallowed") }
-        catch (e: BackendHttpException) { assertEquals(422, e.statusCode) }
-    }
-    @Test fun fileBomAndWindowsLineEndingsAreNormalized() = runBlocking {
-        val api = DownloadCookies { _, body, _ ->
-            assertEquals(export, body!!["cookies"]!!.jsonPrimitive.content)
-            Json.parseToJsonElement("""{"success":true,"valid":true}""")
-        }
-        assertTrue(api.replace("\uFEFF" + export.replace("\n", "\r\n")).valid)
-    }
-
-    @Test fun tabSeparatedRowsWithoutHeaderReceiveNetscapeHeader() = runBlocking {
-        val api = DownloadCookies { _, body, _ ->
-            assertEquals(export, body!!["cookies"]!!.jsonPrimitive.content)
-            Json.parseToJsonElement("""{"success":true,"valid":true}""")
-        }
-        assertTrue(api.replace(row).valid)
-    }
-
-    @Test fun jsonOrDamagedClipboardExportIsRejectedBeforeSending() = runBlocking {
-        val api = DownloadCookies { _, _, _ -> error("Should not send malformed export") }
-        for (damaged in listOf("[{\"name\":\"TEST\",\"value\":\"value\"}]", row.replace('\t', ' '))) {
-            try { api.replace(damaged); fail("Malformed export sent") }
-            catch (e: IllegalArgumentException) { assertTrue(e.message!!.contains("tab-separated")) }
-        }
-    }
-
-    @Test fun busyBackgroundProbeIsRetriedButInvalidUploadsAreNot() = runBlocking {
+    @Test fun busyBackgroundProbeIsRetried() = runBlocking {
         var attempts = 0
-        val api = DownloadCookies { _, _, _ ->
+        val api = DownloadCookies {
             if (++attempts == 1) throw BackendHttpException(429, "Another test is running")
             Json.parseToJsonElement("""{"valid":true}""")
         }
@@ -88,7 +44,7 @@ class DownloadCookiesTest {
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     @Test fun stalledAudioCheckTimesOutAndCanBeRetried() = kotlinx.coroutines.test.runTest {
         var calls = 0
-        val api = DownloadCookies { _, _, _ ->
+        val api = DownloadCookies {
             if (++calls == 1) kotlinx.coroutines.awaitCancellation()
             Json.parseToJsonElement("""{"valid":true,"message":"Audio passed"}""")
         }
@@ -99,7 +55,7 @@ class DownloadCookiesTest {
     }
 
     @Test fun cancellingScreenDoesNotBecomeAnAudioFailure() = kotlinx.coroutines.test.runTest {
-        val api = DownloadCookies { _, _, _ -> kotlinx.coroutines.awaitCancellation() }
+        val api = DownloadCookies { kotlinx.coroutines.awaitCancellation() }
         val job = launch { api.check() }
         runCurrent()
         job.cancel()

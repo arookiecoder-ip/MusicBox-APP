@@ -9,6 +9,17 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class LocalListeningHistoryTest {
+    @Test fun pendingAndProviderRepeatsRemainDistinct() {
+        val rows = (1..4).map { index ->
+            buildJsonObject { put("video_id", "same"); put("event", index) }
+        }
+        val result = listeningHistoryRows(rows.take(2), rows.drop(2))
+        assertEquals(4, result.size)
+        assertEquals(rows.map { it["event"] }, result.map { (it as kotlinx.serialization.json.JsonObject)["event"] })
+        assertEquals(listOf("true", "true", null, null),
+            result.map { (it as kotlinx.serialization.json.JsonObject)["pending"]?.toString() })
+    }
+
     @Test fun failedListenRemainsPendingAndLaterSongIsUploaded() = runBlocking {
         val rows = listOf("failed", "played").map { event -> buildJsonObject { put("event", event) } }
         val acknowledged = mutableListOf<String>()

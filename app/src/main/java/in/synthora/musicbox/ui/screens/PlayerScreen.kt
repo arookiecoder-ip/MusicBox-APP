@@ -203,18 +203,24 @@ fun PlayerScreen(
     val echoDevices by musicViewModel.echo.devices.collectAsStateWithLifecycle()
     val echoSerial by musicViewModel.echo.serial.collectAsStateWithLifecycle()
     val isAlexa = output == `in`.synthora.musicbox.viewmodels.PlaybackOutput.ALEXA
-    var availableAudioLanguages by remember(currentTrack?.ytVideoId, output, jamState.active) {
+    val offlineAudio = currentTrack?.localUri?.let { it.startsWith("file:") || it.startsWith("content:") } == true
+    val phoneStream = output == `in`.synthora.musicbox.viewmodels.PlaybackOutput.PHONE &&
+        !jamState.active && !offlineAudio && !currentTrack?.ytVideoId.isNullOrBlank()
+    var languageRetry by remember { mutableIntStateOf(0) }
+    var languageFailed by remember(currentTrack?.ytVideoId, phoneStream) { mutableStateOf(false) }
+    var availableAudioLanguages by remember(currentTrack?.ytVideoId, phoneStream) {
         mutableStateOf<`in`.synthora.musicbox.network.AlexaBackendApi.AudioLanguages?>(null)
     }
-    LaunchedEffect(currentTrack?.ytVideoId, output, jamState.active) {
+    LaunchedEffect(currentTrack?.ytVideoId, phoneStream, languageRetry) {
         showAudioLanguages = false
+        languageFailed = false
         val video = currentTrack?.ytVideoId ?: return@LaunchedEffect
-        if (output != `in`.synthora.musicbox.viewmodels.PlaybackOutput.PHONE || jamState.active || currentTrack.localUri?.let { it.startsWith("file:") || it.startsWith("content:") } == true) return@LaunchedEffect
+        if (!phoneStream) return@LaunchedEffect
         try {
             availableAudioLanguages = `in`.synthora.musicbox.network.AlexaBackendApi.audioLanguages(video)
                 .let { it.copy(tracks = it.tracks.distinctBy { language -> language.id }) }
         } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-        catch (_: Exception) { availableAudioLanguages = null }
+        catch (_: Exception) { availableAudioLanguages = null; languageFailed = true }
     }
     val romanizeLyrics by musicViewModel.isRomanizedLyricsEnabled.collectAsStateWithLifecycle()
     val sleepTimerRemaining by musicViewModel.sleepTimerRemaining.collectAsStateWithLifecycle()
@@ -436,8 +442,18 @@ fun PlayerScreen(
                                         onAddToPlaylist = { showAddToPlaylistDialog = currentTrack },
                                         onToggleLyrics = { showLyrics = !showLyrics },
                                         showLyrics = showLyrics,
-                                        audioLanguageAvailable = (availableAudioLanguages?.tracks?.size ?: 0) > 1,
-                                        onAudioLanguage = { showAudioLanguages = true }
+                                        audioLanguageAvailable = !phoneStream || languageFailed || (availableAudioLanguages?.tracks?.size ?: 0) > 1,
+                                        onAudioLanguage = {
+                                            when {
+                                                !phoneStream -> `in`.synthora.musicbox.network.NetworkFeedback.notify(
+                                                    "Audio language requires streaming on this phone outside a Jam.")
+                                                languageFailed -> {
+                                                    languageRetry++
+                                                    `in`.synthora.musicbox.network.NetworkFeedback.notify("Retrying audio language lookup…")
+                                                }
+                                                else -> showAudioLanguages = true
+                                            }
+                                        }
                                     )
                                 }
                             }

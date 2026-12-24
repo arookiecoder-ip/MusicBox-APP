@@ -42,6 +42,11 @@ import org.json.JSONObject
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
 
+internal fun SearchUiState.editQuery(value: String) = copy(
+    query = value, isSearching = false, error = null, suggestions = emptyList(),
+    isShowingSuggestions = value.isNotBlank()
+)
+
 data class SearchUiState(
     val query: String = "",
     val suggestions: List<String> = emptyList(),
@@ -130,6 +135,8 @@ class SearchViewModel(application: Application) : AndroidViewModel(application) 
 
     /** Another account must not inherit this phone's recent searches. */
     fun clearAccountData() {
+        resetToDiscovery()
+        suggestionPrefixCache.clear()
         searchPrefs.edit().clear().apply()
         _uiState.update { it.copy(recentSearches = emptyList()) }
     }
@@ -139,10 +146,7 @@ class SearchViewModel(application: Application) : AndroidViewModel(application) 
         if (query == _uiState.value.query) return
 
         // Typing always puts us in suggestion mode
-        _uiState.value = _uiState.value.copy(
-            query = query,
-            isShowingSuggestions = true
-        )
+        _uiState.value = _uiState.value.editQuery(query)
 
         searchJob?.cancel()
         val requestNonce = suggestionRequestNonce.incrementAndGet()
@@ -333,13 +337,13 @@ class SearchViewModel(application: Application) : AndroidViewModel(application) 
 
     fun search(query: String) {
         val trimmedQuery = query.trim()
-        suggestionRequestNonce.incrementAndGet()
-        searchJob?.cancel() // Cancel any pending suggestion fetch
+        val searchNonce = suggestionRequestNonce.incrementAndGet()
+        searchJob?.cancel()
         // Flip out of suggestion mode immediately so results can render
         _uiState.value = _uiState.value.copy(
             isShowingSuggestions = false,
             suggestions = emptyList(),
-            query = trimmedQuery
+            query = trimmedQuery, isSearching = false, error = null
         )
         if (trimmedQuery.isBlank()) {
             _uiState.value = _uiState.value.copy(
@@ -358,6 +362,7 @@ class SearchViewModel(application: Application) : AndroidViewModel(application) 
             _uiState.value = _uiState.value.copy(isSearching = true, error = null)
             try {
                 val result = Backend.get("/alexa/search/", mapOf("q" to trimmedQuery)).objectOrEmpty()
+                if (searchNonce != suggestionRequestNonce.get()) return@launch
                 val liked = AccountRepository.liked.value
                 fun rows(key: String) = result.array(key).mapNotNull { (it as? JsonObject)?.let { raw -> BrowseParser.item(raw, key) } }
                 val all = rows("all")
@@ -379,7 +384,7 @@ class SearchViewModel(application: Application) : AndroidViewModel(application) 
                         val artist = Backend.get("/api/artist/${hero.id}").objectOrEmpty()
                         val topSongs = artist.array("topSongs").mapNotNull { (it as? JsonObject)?.let(BrowseParser::item) }
                             .filter { it.videoId.isNotBlank() }.take(3).map { it.toTrack(liked) }
-                        if (_uiState.value.query == trimmedQuery && _uiState.value.topResult?.id == hero.id) {
+                        if (searchNonce == suggestionRequestNonce.get() && _uiState.value.query == trimmedQuery && _uiState.value.topResult?.id == hero.id) {
                             _uiState.value = _uiState.value.copy(topArtistTracks = topSongs.ifEmpty { preview })
                         }
                     } catch (e: CancellationException) { throw e }
@@ -388,9 +393,11 @@ class SearchViewModel(application: Application) : AndroidViewModel(application) 
             } catch (e: CancellationException) {
                 throw e
             } catch (e: BackendAuthException) {
+                if (searchNonce != suggestionRequestNonce.get()) return@launch
                 _uiState.value = _uiState.value.copy(isSearching = false)
                 _signedOut.tryEmit(Unit)
             } catch (e: Exception) {
+                if (searchNonce != suggestionRequestNonce.get()) return@launch
                 val noResults = e.message?.contains("no results", ignoreCase = true) == true
                 _uiState.value = _uiState.value.copy(
                     isSearching = false,

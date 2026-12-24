@@ -2,7 +2,7 @@
 
 Native Android music playback, offline downloads, lyrics and shared control of phones, browsers and Alexa Echo devices.
 
-**Source snapshot:** 2.5.16 (134), production line `main`, updated 2026-11-21. A source version is published only after its signed GitHub Actions artifact and upgrade checks pass.
+**Source snapshot:** 2.5.33 (151). A source version is published only after its signed GitHub Actions artifact and upgrade checks pass.
 
 [Changelog](CHANGELOG.md) · [Architecture](ARCHITECTURE.md) · [Published releases](https://github.com/arookiecoder-ip/MusicBox-APP/releases) · [Companion backend](https://github.com/arookiecoder-ip/youtube-music-alexa-skill)
 
@@ -16,10 +16,10 @@ Native Android music playback, offline downloads, lyrics and shared control of p
 - **Artists:** on-demand artist portraits; top songs, releases, artist playlists, featured-on collections and music-video songs. Additional provider shelves, such as live performances and items from your library, retain their names and item actions; empty shelves stay hidden. Videos show a five-song preview and a separate full-list page. These entries use the music playback path; this is not a video-rendering player.
 - **Lyrics:** timestamp-preserving romanization with damaged-cache repair; LRCLib timed lookup, caption/YouTube Music fallbacks, synchronized Now Playing and mini-player presentation, offsets and optional romanization. Tracks without usable timestamps retain plain lyrics.
 - **Interface:** consistent queue/navigation surfaces, compact create/rename/delete playlist dialogs, square collection/download buttons, phone/tablet layouts, speed-dial song menus and labels, compact matching navigation/mini-player surfaces, artwork-derived player blends and a changing Home blend. The status-bar fill clears when scrolling back to the top; expanded artist descriptions keep the banner fixed.
-- **Podcasts:** original audio is the server default. Use **Audio language** in the player menu to stream another available language on this phone while preserving position. AI-generated tracks are labelled; offline files and other output devices show an explanatory state.
+- **Podcasts:** original audio is the server default. Use **Audio language** in the player menu to stream another available language on this phone while preserving position. AI-generated tracks are labelled; selecting the option for an offline file, remote output or Jam explains the phone-streaming requirement. If lookup fails, select the option again to retry.
 - **App links:** Music Box and YouTube Music links open through Android intent filters and sharing. This remains an app feature without a settings row.
 - **Permissions:** microphone access is neither requested nor declared in the installed manifest.
-- **Account and tools:** owner login/TOTP, YouTube account and audio-cookie reconnect flows, likes, playlists, artist subscriptions, listening history, Jam sharing and bounded playback/crash diagnostics. Spotify metadata/import and local-library support remain in the codebase.
+- **Account and tools:** account login/TOTP, YouTube Music connection management, likes, playlists, artist subscriptions, listening history, Jam sharing and bounded playback/crash diagnostics. Local library support is included. Spotify import and manual cookie uploads are unavailable in this version.
 
 ## Install an update-compatible build
 
@@ -45,7 +45,7 @@ POSTHOG_API_KEY=
 POSTHOG_HOST=
 ```
 
-Both origins default to `https://testalexa.synthora.in`, the deployment that runs the multi-user account pages; leave them out to keep that default.
+Both origins default to `https://alexa.synthora.in`. For testing, explicitly set both properties to your test server before starting the app.
 
 Session and audio origins can be split only when both services are configured for that arrangement. Current builds set `ALEXA_API_KEY` to an empty value and obtain scoped audio credentials through the owner session; do not embed a server-wide API key in the APK.
 

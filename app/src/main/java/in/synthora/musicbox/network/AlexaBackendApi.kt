@@ -3,6 +3,7 @@ package `in`.synthora.musicbox.network
 import `in`.synthora.musicbox.models.Track
 import io.ktor.client.call.body
 import io.ktor.client.request.get
+import io.ktor.client.request.prepareGet
 import io.ktor.client.request.header
 import io.ktor.client.request.parameter
 import io.ktor.client.request.post
@@ -23,8 +24,8 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
 /**
- * Audio endpoints for phone playback. They authorize with the build's API key (the web session
- * does not cover them), and keep the server's shared queue in step with the phone so playback
+ * Phone audio uses scoped audio credentials. These calls keep the server's shared
+ * queue in step with the phone so playback
  * can move to the Echo and back.
  *
  * - `GET  /get_stream/?video_id=`  → `{"audio_url": "{PUBLIC_BASE_URL}/proxy/?video_id=…&key=…"}`
@@ -100,7 +101,7 @@ object AlexaBackendApi {
     }
 
     private fun requireConfigured() {
-        check(isConfigured()) { "Phone playback is not configured: this build has no server API key" }
+        check(isConfigured()) { "Phone playback requires a configured audio server" }
     }
 
     /**
@@ -118,12 +119,17 @@ object AlexaBackendApi {
     data class AudioLanguages(@SerialName("audio_tracks") val tracks: List<AudioLanguage> = emptyList(), val selected: String = "")
 
     suspend fun audioLanguages(videoId: String): AudioLanguages {
-        val response = ApiClient.httpClient.get(audioUrl(videoId)) {
+        // Older servers may return a progressive audio stream for metadata.
+        // Inspect headers before consuming the response so we never buffer a song here.
+        return ApiClient.httpClient.prepareGet(audioUrl(videoId)) {
             AudioCredentials.header().let { header(it.first, it.second) }
             parameter("audio_tracks", "1")
+        }.execute { response ->
+            check(response.status.value in 200..299 && response.contentType()?.match(ContentType.Application.Json) == true) {
+                "Audio languages are temporarily unavailable. Try again."
+            }
+            response.body<AudioLanguages>()
         }
-        check(response.status.value in 200..299) { "Audio languages are temporarily unavailable. Try again." }
-        return response.body()
     }
 
     fun languageAudioUrl(videoId: String, trackId: String): String = audioUrl(videoId) +

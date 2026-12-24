@@ -127,9 +127,8 @@ object Backend {
     ): JsonElement = call(HttpMethod.Post, path, emptyMap(), body, headers)
 
     /** Download cookies belong to the audio server, which may differ from account sign-in. */
-    suspend fun downloadCookieRequest(method: HttpMethod, body: JsonObject? = null, force: Boolean = false): JsonElement =
-        performCall(method, if (method == HttpMethod.Get) "/api/youtube/download-cookies/status" else "/api/youtube/download-cookies",
-            if (force) mapOf("refresh" to "1") else emptyMap(), body, audio = true)
+    suspend fun downloadCookieStatus(): JsonElement =
+        performCall(HttpMethod.Get, "/api/youtube/download-cookies/status", mapOf("refresh" to "1"), null, audio = true)
 
     suspend fun patch(
         path: String,

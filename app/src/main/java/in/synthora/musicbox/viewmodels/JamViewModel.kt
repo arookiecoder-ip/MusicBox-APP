@@ -199,7 +199,10 @@ open class JamClient internal constructor(
             }
             val playback = mergeJamPlayback(known, result["playback"].objectOrEmpty())
             val old = _state.value
-            if (old.url == result.text("url") && playback.number("revision") < old.playback.number("revision")) return
+            val sameRoom = if (playback.text("queue_epoch").isNotBlank())
+                old.playback.text("queue_epoch") == playback.text("queue_epoch")
+            else old.url == result.text("url")
+            if (sameRoom && playback.number("revision") < old.playback.number("revision")) return
             val retainPreview=optimisticTransport!=null && result.flag("listen") &&
                 old.playback.text("queue_epoch")==playback.text("queue_epoch") && old.playback.text("entry_id")==playback.text("entry_id")
             _state.value = JamUiState(lyricsControlEntry=old.lyricsControlEntry.takeIf{old.playback.text("queue_epoch")==playback.text("queue_epoch") && old.playback.text("entry_id")==playback.text("entry_id")}.orEmpty(),lyricsControlOffsetMs=old.lyricsControlOffsetMs,active=true, host=result.flag("host"), url=result.text("url"),
@@ -294,17 +297,25 @@ open class JamClient internal constructor(
         scope.launch { mutex.withLock {
             try {
                 if(commandGeneration!=generation)return@withLock
-                val revision=_state.value.playback["revision"] ?: JsonPrimitive(0)
+                // A replacement belongs to the room and queue the user actually saw.
+                val original = if (action == "queue") previous.playback else _state.value.playback
+                val revision = original["revision"] ?: JsonPrimitive(0)
                 val commandId=UUID.randomUUID().toString()
                 suspend fun send(expected:JsonElement) = write("/api/jam/control/", JsonObject(fields + mapOf(
                     "action" to JsonPrimitive(action), "command_id" to JsonPrimitive(commandId),
                     "revision" to expected))).objectOrEmpty()
                 val result = try { send(revision) } catch (e: BackendHttpException) {
                     if(e.statusCode!=409 || action!="queue") throw e
-                    // A background recommendation update can advance the room revision.
                     refreshNow(force=true)
                     if(commandGeneration!=generation || sequence!=transportSequence) return@withLock
-                    send(_state.value.playback["revision"] ?: JsonPrimitive(0))
+                    val latest = _state.value.playback
+                    // Only retry when a non-queue update advanced the revision.
+                    if (!_state.value.active || original.text("queue_epoch").isBlank() ||
+                        original["queue_version"] == null || latest.number("revision") <= original.number("revision") ||
+                        listOf("queue_epoch", "queue_version", "queue", "queue_index", "entry_id").any {
+                            original[it] != latest[it]
+                        }) throw BackendHttpException(409, "The Jam queue changed. Review it before trying again.")
+                    send(latest.getValue("revision"))
                 }
                 if(commandGeneration!=generation) return@withLock
                 if(optimisticTransport!=null && optimisticTransport!=sequence) return@withLock

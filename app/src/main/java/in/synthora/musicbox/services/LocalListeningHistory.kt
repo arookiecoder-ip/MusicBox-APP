@@ -36,7 +36,8 @@ object LocalListeningHistory {
                 put("artist", track.artist); put("thumbnail_url", track.thumbnailUri.orEmpty())
                 put("played_at", System.currentTimeMillis()); put("event", java.util.UUID.randomUUID().toString())
             }
-            write(context, id, listOf(row) + read(context, id).filter { it.jsonObject.text("video_id") != video })
+            // Separate plays of the same recording have independent event IDs.
+            write(context, id, listOf(row) + read(context, id))
         }
         sync(context)
     }
@@ -60,13 +61,23 @@ object LocalListeningHistory {
         try { sync(context) }
         catch (e: kotlinx.coroutines.CancellationException) { throw e }
         catch (_: Exception) { /* Show pending local history while disconnected. */ }
-        val remote = try { Backend.get("/history/") as? JsonArray ?: JsonArray(emptyList()) }
+        val remote = try { Backend.get("/history/") as? JsonArray ?: error("Invalid listening history") }
         catch (e: kotlinx.coroutines.CancellationException) { throw e }
-        catch (_: Exception) { JsonArray(emptyList()) }
+        catch (e: BackendAuthException) { throw e }
+        catch (e: Exception) {
+            if (AccountScope.current(context)?.id != id) return JsonArray(emptyList())
+            val pending = mutex.withLock { read(context, id) }
+            if (pending.isEmpty()) throw e
+            return listeningHistoryRows(pending, emptyList())
+        }
         if (AccountScope.current(context)?.id != id) return JsonArray(emptyList())
-        return mutex.withLock { JsonArray((read(context, id) + remote).distinctBy { it.jsonObject.text("video_id", "videoId") }) }
+        // Preserve separate provider occurrences of the same recording.
+        return mutex.withLock { listeningHistoryRows(read(context, id), remote) }
     }
 }
+
+internal fun listeningHistoryRows(pending: List<JsonElement>, remote: List<JsonElement>): JsonArray =
+    JsonArray(pending.map { JsonObject(it.jsonObject + ("pending" to JsonPrimitive(true))) } + remote)
 
 internal suspend fun uploadPendingListens(
     rows: List<JsonObject>,

@@ -1,6 +1,6 @@
-# Spotify API Setup Guide
+# Archived Spotify setup for JUKE
 
-JUKE now uses the **official Spotify Web API** for searching songs and retrieving metadata. Follow these steps to configure your Spotify credentials.
+Music Box 2.5.33 has no Spotify integration. These historical steps apply only to earlier JUKE builds. Do not configure Spotify credentials for Music Box.
 
 ## Prerequisites
 

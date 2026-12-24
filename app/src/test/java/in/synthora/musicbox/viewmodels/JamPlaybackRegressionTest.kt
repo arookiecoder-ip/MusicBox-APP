@@ -180,7 +180,7 @@ class JamPlaybackRegressionTest {
         client.refresh();runCurrent();name="Phone";advanceTimeBy(1100);runCurrent()
         assertEquals(1,starts);assertEquals(0,cancellations);client.clear()
     }
-    @Test fun songSelectionRetriesAfterBackgroundRecommendationsChangeRevision()=runTest {
+    @Test fun songSelectionRetriesOnlyAfterUnchangedQueueRefresh()=runTest {
         var calls=0;val revisions=mutableListOf<Long>();val ids=mutableListOf<String>()
         val client=JamClient(backgroundScope,{_,_->state(playback(true,if(calls==0)1 else 2))},{path,body->
             if(path.contains("control")) {
@@ -192,6 +192,40 @@ class JamPlaybackRegressionTest {
         client.refresh();runCurrent();client.command("queue");runCurrent()
         assertEquals(listOf(1L,2L),revisions);assertEquals(ids[0],ids[1]);assertNull(client.state.value.error);client.clear()
     }
+    @Test fun replacingTheInviteDoesNotMakeAnOlderRoomUpdateCurrent() = runTest {
+        var stale = false
+        val client = JamClient(backgroundScope, { _, _ ->
+            val payload = state(playback(true, if (stale) 1 else 2))
+            if (stale) JsonObject(payload + ("url" to JsonPrimitive("https://example/j/older"))) else payload
+        }, { _, _ -> buildJsonObject {} }, { "phone" }, { testScheduler.currentTime }, {})
+        client.refresh(); runCurrent()
+        stale = true
+        client.refresh(); runCurrent()
+        assertEquals(2L, client.state.value.playback.getValue("revision").jsonPrimitive.long)
+        assertEquals("https://example/j/room", client.state.value.url)
+        client.clear()
+    }
+
+    @Test fun queueReplacementDoesNotOverwriteAnotherParticipantsEdit() = runTest {
+        var writes = 0
+        val client = JamClient(backgroundScope, { _, _ ->
+            val revision = if (writes == 0) 1L else 2L
+            state(JsonObject(playback(true, revision) + ("queue_version" to JsonPrimitive(revision))))
+        }, { path, _ ->
+            if (path.contains("control")) {
+                writes++
+                throw `in`.synthora.musicbox.network.BackendHttpException(409, "Queue changed")
+            }
+            buildJsonObject {}
+        }, { "phone" }, { testScheduler.currentTime }, {})
+        client.refresh(); runCurrent()
+        client.command("queue"); runCurrent()
+        assertEquals(1, writes)
+        assertNotNull(client.state.value.error)
+        assertEquals(2L, client.state.value.playback.getValue("revision").jsonPrimitive.long)
+        client.clear()
+    }
+
     @Test fun recommendationsDoNotCancelTheCurrentSongsAudioPreparation()=runTest {
         var version=1;var started=0;var cancelled=0
         val client=JamClient(backgroundScope,{_,_->state(JsonObject(playback(true)+mapOf("entry_id" to JsonPrimitive("same-song"),"queue_version" to JsonPrimitive(version))))},{_,_->buildJsonObject{}},{"phone"},{testScheduler.currentTime},{})

@@ -104,7 +104,6 @@ data class AccountUiState(
     val codeSending: String? = null,
     val cookieBusy: Boolean = false,
     val cookieMessage: String? = null,
-    val cookieSaved: Long = 0,
     val error: String? = null,
     /** Shown once after signing in, while the accounts are checked. */
     val showAccountCheck: Boolean = false,
@@ -348,12 +347,6 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
     fun testDownloadCookies() = cookieAction {
         val result = downloadCookies.check()
         _state.update { it.copy(status = (it.status ?: AccountStatus()).copy(youtubeCookies = result.valid), cookieMessage = result.message) }
-    }
-
-    fun replaceDownloadCookies(export: String) = cookieAction {
-        val result = downloadCookies.replace(export)
-        _state.update { it.copy(status = (it.status ?: AccountStatus()).copy(youtubeCookies = result.valid, youtubeCookiesPresent = true),
-            cookieMessage = "Audio download passed. New cookies saved.", cookieSaved = it.cookieSaved + 1) }
     }
 
     private fun cookieAction(block: suspend () -> Unit) {
