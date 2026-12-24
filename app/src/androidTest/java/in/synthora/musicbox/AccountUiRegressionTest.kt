@@ -48,8 +48,10 @@ class AccountUiRegressionTest {
         compose.onNodeWithText("Verify and sign in").assertIsNotEnabled()
         compose.onNodeWithText("Six-digit email code").performTextInput("123456")
         compose.onNodeWithText("Verify and sign in").assertIsEnabled()
-        compose.onNodeWithText("Resend code").assertIsDisplayed()
-        compose.onNodeWithText("Use password instead").assertIsDisplayed()
+        // The six-digit input keeps the IME open on compact screens.
+        // Exercise the scrollable form just as a user reaches these actions.
+        compose.onNodeWithText("Resend code").performScrollTo().assertIsDisplayed().assertIsEnabled()
+        compose.onNodeWithText("Use password instead").performScrollTo().assertIsDisplayed().assertIsEnabled()
         screenshot("email-otp-login")
     }
     @get:Rule val compose = createComposeRule()
